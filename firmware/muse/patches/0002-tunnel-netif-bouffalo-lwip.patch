@@ -1,0 +1,31 @@
+HomeLink-616 patch 0002: tunnel_netif.c on the Bouffalo SDK lwIP.
+Upstream: muse-gadget-sdk 4268880f4bf3e9c736c08ea5efeac6f628fe6f97 esp32/main/tunnel_netif.c
+Why: (1) our lwIP config has PBUF_POOL_SIZE 0, so pbuf_alloc(..., PBUF_POOL) always fails and every packet
+from the VM would be dropped ("rx drop: pbuf_alloc"); PBUF_RAM comes from mem_malloc (WRAM).
+(2) LWIP_IPV6 is 0 here and struct netif then has no output_ip6 member (compile error).
+Everything else (NAPT call name, task stack units) is bridged in port/include/hl_tunnel_port.h.
+Guarded by tests_host/tunnel_p72/run_tunnel_p72.sh: upstream + this patch must equal muse/tunnel_netif.c.
+
+--- a/esp32/main/tunnel_netif.c
++++ b/esp32/main/tunnel_netif.c
+@@ -216,7 +216,9 @@
+     netif->mtu = TUNNEL_MTU;
+     netif->flags = 0;  // start link-down; raw tunnel status raises it
+     netif->output = tunnel_output;
++#if LWIP_IPV6  // HomeLink-616 patch 0002: the member only exists with IPv6 (off here)
+     netif->output_ip6 = NULL;
++#endif
+     netif->linkoutput = NULL;
+     return ERR_OK;
+ }
+@@ -240,7 +242,9 @@
+             return;
+         }
+ 
+-        struct pbuf *p = pbuf_alloc(PBUF_LINK, plen, PBUF_POOL);
++        // HomeLink-616 patch 0002: PBUF_RAM. The Bouffalo lwIP config has no pbuf
++        // pool (PBUF_POOL_SIZE 0), so PBUF_POOL can never be allocated.
++        struct pbuf *p = pbuf_alloc(PBUF_LINK, plen, PBUF_RAM);
+         if (!p) {
+             ESP_LOGW(TAG, "rx drop: pbuf_alloc(%u)", plen);
+             off += plen;

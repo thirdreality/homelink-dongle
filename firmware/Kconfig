@@ -1,0 +1,23 @@
+mainmenu "SDK Configuration"
+
+source "$BL_SDK_BASE/Kconfig"
+
+config HL_VMTEST
+    bool "HomeLink TEST ONLY: shell command `hl_cloud vmcmd` runs the device.* management commands locally"
+    default n
+    help
+        Set by `make ... HL_VMTEST=1` (see defconfig). Never enable in a release image.
+
+config HL_PSMALLOC
+    bool "HomeLink B1: plain mallocs of 1 KB or more prefer the PSRAM heap (port/hl_psram_mem.c)"
+    default n
+    help
+        Set by `make ... HL_PSRAM=1 HL_PSMALLOC=1` (see defconfig). Needs CONFIG_PSRAM.
+
+config HL_TUNDBG
+    bool "HomeLink TEST ONLY: tunnel data-plane harness (hl_tun shell command, NAPT on without PSRAM)"
+    default n
+    help
+        Set by `make ... HL_TUNDBG=1` (see defconfig). Builds muse/tunnel_netif.c with lwIP forwarding + NAPT and
+        port/hl_tun_dbg.c, which stands in for the Noise tunnel stream. Never enable in a release image.
+

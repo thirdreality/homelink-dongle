@@ -1,0 +1,39 @@
+HomeLink-616 patch 0001: inbound liveness timeout for the Noise control session.
+Upstream: muse-gadget-sdk 4268880f4bf3e9c736c08ea5efeac6f628fe6f97 esp32/main/noise_control.cpp
+Why: board test 2026-11-02 (AP uplink cable pulled, Wi-Fi kept associated) - the session only noticed
+after 1210 s (`session ending (rx idle 1210s at teardown)`), when lwIP gave up retransmitting.
+Fix: drop the session when nothing (frame or pong) arrived for RX_LIVENESS_TIMEOUT_MS = 150 s.
+Guarded by tests_host/run_p2_host.sh: upstream + this patch must equal muse/noise_control.cpp.
+
+--- a/esp32/main/noise_control.cpp
++++ b/esp32/main/noise_control.cpp
+@@ -82,6 +82,9 @@
+ #define RECONNECT_AUTH_FAILED_MS  60000
+ #define RECONNECT_DELAY_STEP_MS   250
+ #define KEEPALIVE_INTERVAL_MS     60000
++// HomeLink-616 patch 0001 (muse/patches/0001-rx-liveness-timeout.patch): drop the
++// session when nothing at all has arrived for this long (2.5 keepalive pings).
++#define RX_LIVENESS_TIMEOUT_MS    150000
+ #define POWER_SAVE_QUIET_MS       1000    // noise_ctrl_set_power_save(): quiet this long,
+ #define POWER_SAVE_POLL_MS        100     // then poll this often
+ #define IDLE_QUIET_MS             50      // otherwise quiet this long,
+@@ -2367,6 +2370,19 @@
+             }
+         }
+ 
++        // HomeLink-616 patch 0001: inbound liveness. With the uplink cut but
++        // Wi-Fi still associated, the pings above only queue in the TCP send
++        // buffer and nothing fails until lwIP gives up retransmitting (~20 min
++        // measured on BL616CL). The peer answers every ping with a pong, so a
++        // silence of 2.5 ping intervals means the path is dead.
++        if (esp_timer_get_time() - last_rx_us
++                >= static_cast<uint64_t>(RX_LIVENESS_TIMEOUT_MS) * 1000) {
++            ESP_LOGW(TAG, "nothing received for %u s; reconnecting",
++                     (unsigned)(RX_LIVENESS_TIMEOUT_MS / 1000));
++            error = true;
++            break;
++        }
++
+         stack_monitor_poll(stack);
+         if (did) {
+             last_busy_us = esp_timer_get_time();

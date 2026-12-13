@@ -1,0 +1,7 @@
+_deps/
+firmware/build*/
+out/
+__pycache__/
+*.pyc
+# Never commit the device token. See firmware/port/include/homelink_secrets.h.example
+firmware/port/include/homelink_secrets.h

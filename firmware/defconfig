@@ -1,0 +1,98 @@
+# Build Options
+
+# Components
+CONFIG_BFLB_LOG          =n
+CONFIG_FREERTOS          =y
+CONFIG_POSIX             =n
+CONFIG_TLSF              =y
+CONFIG_SHELL             =y
+CONFIG_LWIP              =y
+#CONFIG_FHOST            =y
+CONFIG_WL80211           =y
+CONFIG_BL_WPA_SUPPLICANT =y
+CONFIG_WIFI6             =y
+CONFIG_RF                =y
+CONFIG_MBEDTLS           =y
+CONFIG_IPERF             =y
+#CONFIG_PSRAM            =y
+# P7: `make ... HL_PSRAM=1` builds for the B1 board (BL616CL L48550, 4 MB PSRAM inside the chip).
+# Default (no HL_PSRAM) stays the A2 build: a PSRAM image hangs at boot on a chip without PSRAM (board_psram_x8_init).
+ifeq ($(HL_PSRAM),1)
+    CONFIG_PSRAM = y
+endif
+# P7.2 TEST ONLY: `make ... HL_TUNDBG=1` adds the tunnel data-plane harness (shell `hl_tun`): tunnel netif + NAPT with
+# port/hl_tun_dbg.c in place of the Noise tunnel stream. Needs no PSRAM, so it runs on A2; can be combined with HL_PSRAM=1.
+ifeq ($(HL_TUNDBG),1)
+    CONFIG_HL_TUNDBG = y
+endif
+# P7.4 TEST ONLY: `make ... HL_PSRAM=1 HL_VMTEST=1` adds `hl_cloud vmcmd list|reset|set <url>|unpair`.
+ifeq ($(HL_VMTEST),1)
+    CONFIG_HL_VMTEST = y
+endif
+# p7.5: `make ... HL_PSRAM=1 HL_PSMALLOC=1` makes plain mallocs of 1 KB or more prefer the PSRAM heap.
+ifeq ($(HL_PSMALLOC),1)
+    CONFIG_HL_PSMALLOC = y
+endif
+CONFIG_DHCPD             =y
+CONFIG_PING              =y
+#CONFIG_MQTT             =y
+CONFIG_BACKTRACE         =y
+
+CONFIG_WL80211_WRAM_MEM_SIZE_LIMIT = 0x10000 # 64KB
+
+CONFIG_VSNPRINTF_FLOAT        =y
+CONFIG_VSNPRINTF_FLOAT_EX     =y
+CONFIG_VSNPRINTF_LONG_LONG    =y
+
+# mbedtls
+#CONFIG_MBEDTLS_AES_USE_HW    =y
+#CONFIG_MBEDTLS_BIGNUM_USE_HW =y
+#CONFIG_MBEDTLS_ECC_USE_HW    =y
+#CONFIG_MBEDTLS_SHA1_USE_HW   =y
+#CONFIG_MBEDTLS_SHA256_USE_HW =y
+#CONFIG_MBEDTLS_SHA512_USE_HW =y
+CONFIG_MACSW_SELECT                  = default
+
+# HomeLink P1: Muse noise_core (Noise_XX_25519_AESGCM_SHA256) needs Curve25519 and HKDF from mbedtls 3.6.5
+CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED = y
+CONFIG_MBEDTLS_HKDF_C                    = y
+
+# HomeLink P2: persistent KV = SDK LittleFS KV (lfs_kv) on the "PSM" partition (0x3E9000, 32 KB) + cJSON
+CONFIG_LITTLEFS  = y
+CONFIG_BFLB_MTD  = y
+CONFIG_PARTITION = y
+
+# HomeLink P4: BLE (blestack host + BL616CL m2s1 controller, as SDK examples/wifi/coex/wifi_ble).
+# No link-layer bonding storage (Muse pairs at the application layer), no stack CLI.
+CONFIG_BLUETOOTH           = y
+CONFIG_BTBLECONTROLLER_LIB = m2s1
+CONFIG_BT_SETTINGS         = n
+
+# HomeLink P5.2: HTTPS to the Muse API (SDK http client + https_wrapper; server verified against the
+# firmware root-CA bundle appended as multi-bin CERTS)
+CONFIG_HTTP                    = y
+CONFIG_HTTP_CLIENT             = y
+CONFIG_X509_CERTIFICATE_BUNDLE = y
+
+ifeq ($(CHIP),bl618dg)
+    CONFIG_ROMAPI            =n
+    CONFIG_DUALCORE_DISABLE  =y
+endif
+
+# CONFIG_GCOV_DUMP          =y
+
+ifeq ($(CONFIG_GCOV_DUMP),y)
+    # Use LittleFS on Flash instead of FATFS on PSRAM
+    CONFIG_LITTLEFS = y
+    CONFIG_BFLB_MTD = y
+    CONFIG_PARTITION = y
+    CONFIG_SHELL_THREAD_STACK_SIZE = 2048
+
+    # HTTP client support for upload command
+    CONFIG_HTTP=y
+    CONFIG_HTTP_CLIENT=y
+
+    # Enable PSRAM for GCOV sections.
+    CONFIG_PSRAM = y
+    CONFIG_OVERRIDE_PTFILE = media_8M_flash.toml
+endif

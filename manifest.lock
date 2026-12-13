@@ -1,0 +1,18 @@
+# Pinned versions of everything this repo downloads. Shell-sourceable KEY=VALUE.
+# Change a value here, run ./bootstrap.sh && ./build.sh && ./verify.sh, commit the three together.
+
+# RISC-V bare-metal toolchain (T-Head Xuantie-900 GCC 10.2.0, V2.6.1). Matches Bouffalo SDK 2.3.37.
+# Bouffalo's newer gcc 14.3.0 package is for SDK 2.3.38 and later and is NOT what this firmware was tested with.
+TOOLCHAIN_URL="https://occ-oss-prod.oss-cn-hangzhou.aliyuncs.com/resource//1663142243961/Xuantie-900-gcc-elf-newlib-x86_64-V2.6.1-20220906.tar.gz"
+TOOLCHAIN_SHA256="cdff169b09e9424f127a71300ce2e62ab059291a1b3fbc56c115dfb91c29b991"
+TOOLCHAIN_GCC_VERSION="Xuantie-900 elf newlib gcc Toolchain V2.6.1 B-20220906"
+
+# Bouffalo SDK, unmodified. v2.3.37 + 4 commits.
+BOUFFALO_SDK_URL="https://github.com/bouffalolab/bouffalo_sdk.git"
+BOUFFALO_SDK_URL_MIRROR="https://git.bouffalolab.com/bouffalolab/bouffalo_sdk.git"
+BOUFFALO_SDK_COMMIT="5fce0c8e895f22e247d5071318aa8d01cec2cb40"
+
+# Muse gadget SDK (upstream). firmware/muse/ and firmware/third_party/noise_core/ were taken from this commit.
+# Only the host tests read this checkout (they compile upstream sources next to ours); the firmware build does not.
+MUSE_SDK_URL="https://github.com/facebookincubator/muse-gadget-sdk.git"
+MUSE_SDK_COMMIT="4268880f4bf3e9c736c08ea5efeac6f628fe6f97"

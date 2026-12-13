@@ -1,0 +1,9 @@
+# Lines a correctly flashed B1 board prints on its console (GPIO34/35, 2000000 baud) after reset.
+# Compare ignoring any timestamp prefix your serial tool adds. Lines starting with # are comments.
+
+# 1. Printed once at boot. Seen on real B1 boards with earlier builds; the text comes from firmware/hl_io.c.
+[HL] board HomeLink616_B1_v13: LED R=GPIO9 G=GPIO8 B=GPIO6 (PWM0 CH1/CH0/CH2), key=GPIO36
+
+# 2. Printed by the shell command `hl_cloud status`. The date and time are those of the build.
+#    New in 0.9.0-rc2 and derived from the source; not yet captured from a board.
+[fw] version=homelink616-0.9.0-rc2 built=<date> <time>

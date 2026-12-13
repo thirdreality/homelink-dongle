@@ -1,0 +1,17 @@
+homelink-dongle
+Copyright 2026 Third Reality, Inc.
+
+This product includes software developed by third parties:
+
+- firmware/muse/ and firmware/third_party/noise_core/ are taken from the Muse gadget SDK
+  (https://github.com/facebookincubator/muse-gadget-sdk), Copyright (c) Meta Platforms, Inc. and affiliates,
+  licensed under the Apache License, Version 2.0. The upstream commit is recorded in
+  firmware/muse/UPSTREAM_COMMIT and firmware/third_party/noise_core/UPSTREAM_COMMIT. Our changes to those files
+  are the patches in firmware/muse/patches/.
+
+- firmware/main.c, firmware/FreeRTOSConfig.h, firmware/lwipopts_user.h and firmware/mbedtls_sample_config.h
+  started from examples in the Bouffalo SDK (https://github.com/bouffalolab/bouffalo_sdk), Copyright (c)
+  Bouffalo Lab, licensed under the Apache License, Version 2.0.
+
+The Bouffalo SDK and the RISC-V toolchain are not part of this repository. bootstrap.sh downloads them from
+their publishers; each is covered by its own license.
