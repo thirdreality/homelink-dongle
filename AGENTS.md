@@ -15,8 +15,9 @@ without hardware.
 ./verify.sh       # checks image size and version, runs the host test suite (about 30 s)
 ```
 
-Host requirements: Linux x86_64, `bash curl tar git make cmake ninja gcc patch python3`, and the Python package
-`cryptography`. `Dockerfile` describes a known-good environment; using it is optional.
+Host requirements: Linux x86_64, `bash curl tar git make cmake ninja gcc g++ patch python3`, and the Python
+package `cryptography`. `Dockerfile` describes a known-good environment; using it is optional. If a tool is
+missing, install it; do not skip the step that needs it.
 
 ## Pass criteria
 
