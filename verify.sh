@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check a build without a board: image size against expected/, then the host test suite.
-# Usage: ./verify.sh [build_dir_name]    Needs: gcc (host), python3 with the "cryptography" package, patch.
+# Usage: ./verify.sh [build_dir_name]    Needs: gcc and g++ (host), python3 with the "cryptography" package, patch.
 set -uo pipefail
 cd "$(dirname "$0")"
 B="${1:-build}"; rc=0
@@ -13,6 +13,7 @@ if [ -f "$BIN" ]; then
   v=$(strings "$BIN" | grep -E '^homelink616-[0-9]' | sort -u | head -1)
   [ "$v" = "$IMAGE_VERSION" ] && echo "[verify] version string $v" || { echo "[verify] FAIL version string '$v', expected '$IMAGE_VERSION'"; rc=1; }
 else echo "[verify] FAIL no image at $BIN (run ./build.sh)"; rc=1; fi
+for t in gcc g++ patch; do command -v $t >/dev/null || { echo "[verify] FAIL host tool '$t' missing"; rc=1; }; done
 PY="${HL_PY:-python3}"
 "$PY" -c "import cryptography" 2>/dev/null || { echo "[verify] FAIL python package 'cryptography' missing for $PY (pip install cryptography, or set HL_PY)"; rc=1; }
 mkdir -p out

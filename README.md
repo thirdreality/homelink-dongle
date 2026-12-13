@@ -14,7 +14,7 @@ scripts. The toolchain and the vendor SDK are downloaded at the pinned versions;
 ./verify.sh       # image size and version check + host tests, no board needed
 ```
 
-Needs Linux x86_64 with `bash curl tar git make cmake ninja gcc patch python3` and the Python package
+Needs Linux x86_64 with `bash curl tar git make cmake ninja gcc g++ patch python3` and the Python package
 `cryptography`. `Dockerfile` gives a known-good environment:
 
 ```
