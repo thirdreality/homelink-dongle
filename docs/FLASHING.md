@@ -34,7 +34,9 @@ make -C firmware flash CHIP=bl616cl BOARD=homelink616 BUILD_DIR=build COMX=/dev/
 `_deps/bouffalo_sdk/tools/bflb_flash_web/` is a static Web Serial page (Chrome or Edge). It writes one whole-flash
 image at address 0 and verifies it. Serve it locally with
 `python3 -m http.server 8000 --directory _deps/bouffalo_sdk/tools/bflb_flash_web`.
-The whole-flash image is produced by `make -C firmware whole ...` (same variables as route A).
+The whole-flash image is produced by `make -C firmware whole ...` (same variables as route A); per the SDK's
+`tools/bflb_tools/project_flash.build` it is written to `firmware/<BUILD_DIR>/whole_flash_data.bin`. Not exercised
+from this repository.
 
 ## After flashing
 

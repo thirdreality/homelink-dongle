@@ -13,11 +13,11 @@ if [ -f "$BIN" ]; then
   v=$(strings "$BIN" | grep -E '^homelink616-[0-9]' | sort -u | head -1)
   [ "$v" = "$IMAGE_VERSION" ] && echo "[verify] version string $v" || { echo "[verify] FAIL version string '$v', expected '$IMAGE_VERSION'"; rc=1; }
 else echo "[verify] FAIL no image at $BIN (run ./build.sh)"; rc=1; fi
-for t in gcc g++ patch; do command -v $t >/dev/null || { echo "[verify] FAIL host tool '$t' missing"; rc=1; }; done
+for t in gcc g++ patch strings; do command -v $t >/dev/null || { echo "[verify] FAIL host tool '$t' missing"; rc=1; }; done
 PY="${HL_PY:-python3}"
 "$PY" -c "import cryptography" 2>/dev/null || { echo "[verify] FAIL python package 'cryptography' missing for $PY (pip install cryptography, or set HL_PY)"; rc=1; }
 mkdir -p out
-echo "[verify] host tests (about 2 minutes), log: out/host_tests.log"
+echo "[verify] host tests (under a minute), log: out/host_tests.log"
 HL_PY="$PY" bash firmware/tests_host/run_p2_host.sh > out/host_tests.log 2>&1 || rc=1
 grep -v "^PASS" out/host_tests.log | grep -E "^== |^FAIL|^ERR|  DIFF|FAILED$|TEST: FAIL|HOST SUITE"
 grep -q "^HOST SUITE .*: PASS$" out/host_tests.log || rc=1

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download the pinned toolchain, Bouffalo SDK and Muse SDK into ./_deps. Idempotent. Needs: bash curl tar git sha256sum.
+# Download the pinned toolchain, Bouffalo SDK and Muse SDK into ./_deps. Idempotent. Needs: bash curl tar git sha256sum. Uses about 2.5 GB of disk.
 set -euo pipefail
 cd "$(dirname "$0")"
 . ./manifest.lock
@@ -13,7 +13,7 @@ fetch_git() {  # dir url commit [mirror]
   mkdir -p "$dir"; git -C "$dir" init -q 2>/dev/null || true
   local ok=0 u
   for u in "$url" $mirror; do
-    echo "[bootstrap] fetching $(basename "$dir") $commit from $u"
+    echo "[bootstrap] fetching $(basename "$dir") $commit from $u (can take several minutes, no progress output)"
     if git -C "$dir" fetch -q --depth 1 "$u" "$commit"; then ok=1; break; fi
     echo "[bootstrap] fetch from $u failed"
   done
@@ -30,7 +30,7 @@ else
   A="$D/toolchain.tar.gz"
   if [ ! -f "$A" ] || [ "$(sha256sum "$A" | cut -d' ' -f1)" != "$TOOLCHAIN_SHA256" ]; then
     echo "[bootstrap] downloading toolchain (about 160 MB)"
-    curl -fL --retry 3 -o "$A.part" "$TOOLCHAIN_URL" && mv "$A.part" "$A"
+    curl -fsSL --retry 3 -o "$A.part" "$TOOLCHAIN_URL" && mv "$A.part" "$A"
   fi
   got="$(sha256sum "$A" | cut -d' ' -f1)"
   [ "$got" = "$TOOLCHAIN_SHA256" ] || { echo "[bootstrap] ERROR: toolchain sha256 is $got, manifest says $TOOLCHAIN_SHA256. Stop; do not bypass."; exit 1; }

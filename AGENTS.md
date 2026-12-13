@@ -10,14 +10,16 @@ without hardware.
 ## The only commands to run
 
 ```
-./bootstrap.sh    # downloads the pinned toolchain, Bouffalo SDK and Muse SDK into ./_deps (about 1.5 GB, 5-10 min)
+./bootstrap.sh    # downloads the pinned toolchain, Bouffalo SDK and Muse SDK into ./_deps (about 2.5 GB, 5-10 min)
 ./build.sh        # builds firmware/build/build_out/homelink616_bl616cl.bin (about 1 min)
 ./verify.sh       # checks image size and version, runs the host test suite (about 30 s)
 ```
 
-Host requirements: Linux x86_64, `bash curl tar git make cmake ninja gcc g++ patch python3`, and the Python
-package `cryptography`. `Dockerfile` describes a known-good environment; using it is optional. If a tool is
-missing, install it; do not skip the step that needs it.
+Host requirements: Linux x86_64, `bash curl tar git sha256sum make cmake ninja gcc g++ strings patch python3`, and
+the Python package `cryptography` (set `HL_PY` to use another interpreter for the tests). `Dockerfile` describes a
+known-good environment; using it is optional. If a tool is missing, install it; do not skip the step that needs it.
+
+`bootstrap.sh` is silent for several minutes while it fetches the SDK. That is normal; do not interrupt it.
 
 ## Pass criteria
 
@@ -29,6 +31,10 @@ missing, install it; do not skip the step that needs it.
 
 Report the level reached and the `size` / `sha256` / `version` lines printed by `build.sh`. Do not claim level 3
 without a serial log from a real board.
+
+The image embeds its build date and time, so `sha256` differs on every build while `size` stays the same. Compare
+size and version, not the hash. `out/build.log` contains three warnings that are expected: one CMake warning, one
+make jobserver warning, and a `CryptographyDeprecationWarning` from the SDK's certificate bundle script.
 
 ## Rules
 

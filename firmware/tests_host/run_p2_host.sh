@@ -30,7 +30,7 @@ echo "  checked"
 echo "== [3] upstream Muse host tests (CJSON_SOURCE_DIR=SDK cJSON)"
 # Clear PYTHONPATH: a caller's PYTHONPATH with another `tests` package shadows upstream's (import errors, 0 tests).
 # Output goes to a file (no pipe) so the unittest exit code is not lost.
-(cd "$UP" && env -u PYTHONPATH CJSON_SOURCE_DIR=$SDK/components/utils/cjson timeout 240 python3 -m unittest \
+(cd "$UP" && env -u PYTHONPATH CJSON_SOURCE_DIR=$SDK/components/utils/cjson timeout 240 "$PY" -m unittest \
    tests.test_link_config_store tests.test_link_wifi_known tests.test_link_diagnostic_log \
    tests.test_link_pairing_transcript tests.test_link_pairing_signer_policy > "$OUT/up.log" 2>&1) || rc=1
 tail -3 "$OUT/up.log"
@@ -49,7 +49,7 @@ gcc -std=gnu11 -Wall -Wextra -Werror -DHL_PORT_HOST -include sdkconfig.h -I$A/te
 for h in ble_server.h link_pairing.h; do cmp -s "$A/muse/$h" "$UP/main/$h" || { echo "  DIFF $h"; rc=1; }; done
 
 echo "== [6] upstream BLE contract tests pointed at port/hl_ble_server.c"
-(cd "$UP" && env -u PYTHONPATH HL_BLE_SERVER_C="$A/port/hl_ble_server.c" timeout 120 python3 "$A/tests_host/run_ble_contract.py") || rc=1
+(cd "$UP" && env -u PYTHONPATH HL_BLE_SERVER_C="$A/port/hl_ble_server.c" timeout 120 "$PY" "$A/tests_host/run_ble_contract.py") || rc=1
 
 echo "== [7] P5.1 upstream link_pairing handshake harness (real crypto) on vendored muse/link_pairing.c + SDK mbedtls 3.6.5"
 cmp -s "$A/muse/link_pairing.c" "$UP/main/link_pairing.c" || { echo "  DIFF link_pairing.c"; rc=1; }
@@ -119,7 +119,7 @@ bash $A/tests_host/heap_guard/run_heap_guard.sh | grep -E "FAIL|HEAP GUARD HOST 
 bash $A/tests_host/heap_guard/run_heap_guard.sh > /dev/null 2>&1 || rc=1
 
 echo "== [11] P5.4.3 muse/noise_control.cpp = upstream + patches/0001 only; RX liveness timeout (extracted block)"
-env -u PYTHONPATH python3 -B $A/tests_host/test_noise_liveness.py | grep -E "FAIL|NOISE LIVENESS HOST TEST" ; [ ${PIPESTATUS[0]} = 0 ] || rc=1
+env -u PYTHONPATH "$PY" -B $A/tests_host/test_noise_liveness.py | grep -E "FAIL|NOISE LIVENESS HOST TEST" ; [ ${PIPESTATUS[0]} = 0 ] || rc=1
 
 echo "== [12] P6 port/hl_ui_logic.c vs upstream led_status.c/button.c (compiled unmodified), led_status.h/button.h identical"
 for f in led_status.h button.h; do cmp -s "$A/muse/$f" "$UP/main/$f" || { echo "  DIFF $f"; rc=1; }; done
