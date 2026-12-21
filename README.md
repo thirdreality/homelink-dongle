@@ -6,6 +6,32 @@ BL616CL (Wi-Fi 6 + BLE, RISC-V), built on the unmodified Bouffalo SDK.
 This repository is small on purpose. It holds only our own sources, a manifest of pinned versions, and three
 scripts. The toolchain and the vendor SDK are downloaded at the pinned versions; they are not copied here.
 
+## Before you build: your own Muse SDK token
+
+This repository contains no Muse SDK token, and ThirdReality does not supply one. A dongle can be set up with Muse
+only if its firmware carries a token, and that token has to be your own:
+
+1. Sign in at [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens) (Account > SDK tokens) and generate
+   a token (`mgst_...`). Read the [Gadget SDK Terms](https://gadgets.muse.ai/sdk-terms) first. The token is personal
+   to you; the devices that use it and what they do are your responsibility, and the limits in those terms apply
+   to you.
+2. Put it in the build, yourself, in an editor:
+   ```
+   cp firmware/port/include/homelink_secrets.h.example firmware/port/include/homelink_secrets.h
+   # then replace your-token-here with your token
+   ```
+   The file is git-ignored. Do not paste the token into a chat, an issue or a commit.
+3. Build (next section), yourself or by handing this repository to an AI agent.
+
+`build.sh` checks the file and prints `token : set` or `token : NONE`; it never prints the token. It stops if the
+placeholder is still there, and with `HL_REQUIRE_TOKEN=1` it also stops when there is no token at all.
+
+- An image built with a token contains it. Do not share that image or its build directory; share the source and
+  let the other person build with their own token.
+- An image built without a token boots, but cannot be set up with Muse. It is what CI builds, and it is enough for
+  `verify.sh`.
+- To change the token, edit the file and build again. A board that was already set up has to be set up again.
+
 ## Build
 
 ```
@@ -56,12 +82,6 @@ console. Pin map: `firmware/homelink616/board_homelink.h`.
 - Builds from a clean checkout; host tests pass.
 - Version 0.9.0-rc2 has not been run on a board yet. The previous candidate, 0.9.0-rc1, has.
 - No over-the-air update; boards are updated over serial (see `docs/FLASHING.md`).
-
-## Device token
-
-The Muse SDK token is not in this repository. To build an image that can talk to the cloud, copy
-`firmware/port/include/homelink_secrets.h.example` to `homelink_secrets.h` in the same directory and put your
-token in it. That file is git-ignored. Without it the build still succeeds, with an empty token.
 
 ## License
 
