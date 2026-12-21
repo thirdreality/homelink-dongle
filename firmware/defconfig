@@ -29,6 +29,11 @@ endif
 ifeq ($(HL_VMTEST),1)
     CONFIG_HL_VMTEST = y
 endif
+# `make ... HL_NO_TOKEN=1`: the image carries no Muse SDK token (port/include/sdkconfig.h ignores homelink_secrets.h).
+# This is the image for boards that go to other people; the owner stores their own token with `hl_token set`.
+ifeq ($(HL_NO_TOKEN),1)
+    CONFIG_HL_NO_SDK_TOKEN = y
+endif
 # p7.5: `make ... HL_PSRAM=1 HL_PSMALLOC=1` makes plain mallocs of 1 KB or more prefer the PSRAM heap.
 ifeq ($(HL_PSMALLOC),1)
     CONFIG_HL_PSMALLOC = y
@@ -52,6 +57,11 @@ CONFIG_VSNPRINTF_LONG_LONG    =y
 #CONFIG_MBEDTLS_SHA256_USE_HW =y
 #CONFIG_MBEDTLS_SHA512_USE_HW =y
 CONFIG_MACSW_SELECT                  = default
+
+# RF crystal capcode default 80 (SDK dts default is 128). The SDK is not edited: this is the SDK dts with the single
+# line `xtal = <80 80 0 60 60>;` (xtal_mode stays "MF"), selected through the SDK's own OVERRIDE_DTSFILE option
+# (bouffalo_sdk/cmake/bflb_flash.cmake: ${SDK_DEMO_PATH}/${CONFIG_OVERRIDE_DTSFILE}; path relative to this app dir).
+CONFIG_OVERRIDE_DTSFILE = homelink616/config/bl_factory_params_homelink616_cap80.dts
 
 # HomeLink P1: Muse noise_core (Noise_XX_25519_AESGCM_SHA256) needs Curve25519 and HKDF from mbedtls 3.6.5
 CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED = y

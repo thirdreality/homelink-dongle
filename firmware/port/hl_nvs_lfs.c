@@ -157,3 +157,53 @@ esp_err_t nvs_commit(nvs_handle_t handle) {
     /* lfs_kv_set_blob/del already closed the file, which commits data+metadata to flash. */
     return slot_of(handle) ? ESP_OK : ESP_ERR_NVS_INVALID_HANDLE;
 }
+
+/* ---- SYNC 093f5309: blobs (upstream link_events.c keeps its connectivity history in NVS blobs) ---- */
+esp_err_t nvs_get_blob(nvs_handle_t handle, const char *key, void *out_value, size_t *length) {
+    hl_nvs_slot_t *s = slot_of(handle);
+    if (!s) return ESP_ERR_NVS_INVALID_HANDLE;
+    if (!length) return ESP_ERR_INVALID_ARG;
+    char name[LFS_KV_KEY_MAX];
+    esp_err_t err = kv_name(s, key, name, sizeof(name));
+    if (err != ESP_OK) return err;
+    size_t stored = 0;
+    (void)lfs_kv_get_blob(name, NULL, 0, &stored);
+    if (stored == 0) return ESP_ERR_NVS_NOT_FOUND;
+    if (stored > HL_NVS_VALUE_MAX) return ESP_FAIL;
+    if (!out_value) {
+        *length = stored;
+        return ESP_OK;
+    }
+    if (*length < stored) {
+        *length = stored;
+        return ESP_ERR_NVS_INVALID_LENGTH;
+    }
+    if (lfs_kv_get_blob(name, out_value, stored, NULL) != stored) return ESP_FAIL;
+    *length = stored;
+    return ESP_OK;
+}
+
+esp_err_t nvs_set_blob(nvs_handle_t handle, const char *key, const void *value, size_t length) {
+    hl_nvs_slot_t *s = slot_of(handle);
+    if (!s) return ESP_ERR_NVS_INVALID_HANDLE;
+    if (s->mode != NVS_READWRITE) return ESP_ERR_NVS_READ_ONLY;
+    if (!value || !length) return ESP_ERR_INVALID_ARG;
+    char name[LFS_KV_KEY_MAX];
+    esp_err_t err = kv_name(s, key, name, sizeof(name));
+    if (err != ESP_OK) return err;
+    if (length > HL_NVS_VALUE_MAX) return ESP_ERR_NVS_NOT_ENOUGH_SPACE;
+    lfs_kv_err_t r = lfs_kv_set_blob(name, value, length);
+    if (r == LFS_KV_OK) return ESP_OK;
+    return r == LFS_KV_ERR_FULL ? ESP_ERR_NVS_NOT_ENOUGH_SPACE : ESP_FAIL;
+}
+
+/* SYNC-STUB: always ESP_ERR_NOT_SUPPORTED. ESP-IDF reports used/free NVS entries; the lfs_kv store (one file per
+ * key on the 32 KB PSM partition) has no such count. Consequence: upstream link_events.c treats unreadable stats as
+ * "no room" (room_for_credentials), so the connectivity history is NEVER saved to flash on this port - it stays
+ * RAM-only and is lost at reboot, exactly as before this sync. That also keeps the 16 "homehub.leNN" slots off the
+ * PSM partition until its capacity has been measured on a board. */
+esp_err_t nvs_get_stats(const char *part_name, nvs_stats_t *nvs_stats) {
+    (void)part_name;
+    if (nvs_stats) memset(nvs_stats, 0, sizeof(*nvs_stats));
+    return ESP_ERR_NOT_SUPPORTED;
+}

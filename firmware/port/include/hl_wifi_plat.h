@@ -45,6 +45,9 @@ void hl_wifi_plat_scan_clear(void);
 int hl_wifi_plat_connect(const hl_wifi_connect_req_t *req);
 int hl_wifi_plat_disconnect(void);
 bool hl_wifi_plat_get_channel(uint8_t *channel);
+/* SYNC 14aa2e13 (#469): the access point currently associated with (BSSID, last RSSI, primary channel).
+ * Task context only (it may talk to the Wi-Fi task); false when not associated or any part is unavailable. */
+bool hl_wifi_plat_get_ap(uint8_t bssid[6], int8_t *rssi, uint8_t *channel);
 bool hl_wifi_plat_get_mac(uint8_t mac[6]);
 void *hl_wifi_plat_netif(void);   /* lwIP struct netif* of the STA, or NULL */
 

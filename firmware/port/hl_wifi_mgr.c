@@ -80,6 +80,60 @@ typedef struct {
 } bssid_cache_entry_t;
 static bssid_cache_entry_t s_bssid_cache[MAX_CACHED_SCANS];
 static int s_bssid_cache_count;
+/* SYNC 14aa2e13 (#469): s_bssid_cache is guarded by a critical section (upstream: its own spinlock). A scan and a
+ * connect (both holding s_scan_mutex) update and read it, and so do cache_connected_ap() - which runs on whatever
+ * task notices the IP came up and must not wait for s_scan_mutex - and wifi_mgr_has_cached_ap().
+ * Held for copies only, never a log. */
+static atomic_uint s_last_disconnect_reason = ATOMIC_VAR_INIT(0);
+
+/* Upstream cache_connected_ap() (wifi_mgr.c @14aa2e13, 97-119; has_cached_ap 135): the access point just joined goes into the cache
+ * too (the one actually associated with, replacing a scan's strongest for that SSID), so a rejoin after a drop goes
+ * straight to it (wifi_mgr_has_cached_ap). Upstream calls it from the GOT_IP event; here the event context must not
+ * call into the Wi-Fi driver, so it is called from task context: at the end of a successful wifi_mgr_connect() and
+ * from hl_wifi_mgr_note_ip_up() (the app's once-a-second poll, which also covers post-association reconnects). */
+static void cache_connected_ap(const char *ssid) {
+    uint8_t bssid[6];
+    int8_t rssi = 0;
+    uint8_t channel = 0;
+    if (!ssid || !ssid[0] || !hl_wifi_plat_get_ap(bssid, &rssi, &channel)) return;
+    taskENTER_CRITICAL();
+    int k = -1;
+    for (int i = 0; i < s_bssid_cache_count; i++) {
+        if (strcmp(s_bssid_cache[i].ssid, ssid) == 0) {
+            k = i;
+            break;
+        }
+    }
+    if (k < 0 && s_bssid_cache_count < MAX_CACHED_SCANS) k = s_bssid_cache_count++;
+    if (k >= 0) {
+        bssid_cache_entry_t *e = &s_bssid_cache[k];
+        memset(e->ssid, 0, sizeof(e->ssid));
+        memcpy(e->ssid, ssid, strnlen(ssid, sizeof(e->ssid) - 1));
+        memcpy(e->bssid, bssid, sizeof(e->bssid));
+        e->rssi = rssi;
+        e->channel = channel;
+    }
+    taskEXIT_CRITICAL();
+}
+
+/* Upstream wifi_mgr_has_cached_ap() (wifi_mgr.c 133-143).
+ * SYNC-TODO(#469 drop RSSI): upstream's cache_disconnect_rssi() lowers the cached RSSI to the last one heard when
+ * the link drops, so a device that moved away probes for a nearer AP instead of going straight back. The BL
+ * disconnect event carries no RSSI and it cannot be read once the link is down, so the cached value stays the one
+ * read at join time. Needs a board to decide (e.g. sampling RSSI while connected). */
+/* SYNC 093f5309 (#657): upstream added `auth` ("an access point that a join of this kind can take"). This port's
+ * BSSID cache does not record what kind of access point each entry is, so `auth` only rules out kinds this build
+ * never joins. */
+bool wifi_mgr_has_cached_ap(const char *ssid, wifi_known_auth_t auth, int min_rssi) {
+    if (!ssid || !ssid[0] || !wifi_mgr_joins(auth)) return false;
+    bool found = false;
+    taskENTER_CRITICAL();
+    for (int i = 0; i < s_bssid_cache_count && !found; i++) {
+        found = strcmp(s_bssid_cache[i].ssid, ssid) == 0 && s_bssid_cache[i].rssi >= min_rssi;
+    }
+    taskEXIT_CRITICAL();
+    return found;
+}
 
 static struct {
     char ssid[33];
@@ -174,6 +228,7 @@ static void on_event(hl_wifi_event_t ev, uint16_t reason) {
             break;
         case HL_WIFI_EV_DISCONNECTED:
             ESP_LOGW(TAG, "disconnected reason=%u", (unsigned)reason);
+            atomic_store(&s_last_disconnect_reason, (unsigned)reason);
             xEventGroupClearBits(s_events, BIT_CONNECTED | BIT_GOT_IP);
             atomic_store(&s_sta_idle, true);
             if (atomic_load(&s_connecting)) {
@@ -226,11 +281,40 @@ void wifi_mgr_init(void) {
 
 esp_netif_t *wifi_mgr_get_netif(void) { return (esp_netif_t *)hl_wifi_plat_netif(); }
 
-bool wifi_mgr_connect(const char *ssid, const char *password, int timeout_ms) {
+/* SYNC 093f5309 (#601): why the last wifi_mgr_connect() failed, for setup's wifi_failed status. A string literal. */
+static const char *volatile s_join_failure = "";
+
+const char *wifi_mgr_last_join_failure(void) { return s_join_failure; }
+
+/* SYNC 093f5309 (#657), upstream wifi_mgr_joins(): the kinds of network this build joins. Open and password
+ * networks go to the BL supplicant, which picks WPA2 or WPA3 from the access point (CONFIG_BL_WPA_SUPPLICANT), so
+ * PSK and SAE are the same join here.
+ * SYNC-TODO(OWE): Wi-Fi Enhanced Open is refused ("unsupported_security"); whether wl80211 can join OWE is unknown. */
+bool wifi_mgr_joins(wifi_known_auth_t auth) {
+    return auth == WIFI_KNOWN_AUTH_OPEN || auth == WIFI_KNOWN_AUTH_PSK || auth == WIFI_KNOWN_AUTH_SAE;
+}
+
+/* SYNC 093f5309, upstream wifi_mgr_authmode_asks_password(): this port's scan entries carry 0 = open, non-zero =
+ * secured (hl_wifi_plat.h); an OWE access point is not told apart from a secured one. */
+bool wifi_mgr_authmode_asks_password(uint8_t authmode) { return authmode != 0; }
+
+/* SYNC 093f5309 (#657): `auth` = the kind of network (wifi_known_auth.h). A password that doesn't fit the kind, an
+ * unknown kind or one this build can't join fails at once with "unsupported_security", as upstream. Otherwise the
+ * join is the one from before the sync (the BL supplicant negotiates WPA2/WPA3 itself; the WPA3-only pinning of
+ * upstream's SAE kind is not available here - see SYNC_NOTES3.md). */
+bool wifi_mgr_connect(const char *ssid, const char *password, wifi_known_auth_t auth, int timeout_ms) {
     if (!s_inited) wifi_mgr_init();
     if (!s_inited || !ssid || !ssid[0] || strnlen(ssid, 33) > 32 || (password && strnlen(password, 65) > 64)) {
+        s_join_failure = "";
         return false;
     }
+    if (!wifi_known_auth_fits(auth, password) || !wifi_mgr_joins(auth)) {
+        ESP_LOGW(TAG, "not joining %s: its kind (%d) and password don't go together, or this build can't join it",
+                 ssid, (int)auth);
+        s_join_failure = "unsupported_security";
+        return false;
+    }
+    s_join_failure = "";
     TickType_t started = xTaskGetTickCount();
     TickType_t timeout_ticks = pdMS_TO_TICKS(timeout_ms);
     bool connected = false;
@@ -249,6 +333,7 @@ bool wifi_mgr_connect(const char *ssid, const char *password, int timeout_ms) {
         if (xTaskGetTickCount() - started >= timeout_ticks) {
             ESP_LOGW(TAG, "wifi connect timed out waiting for radio");
             atomic_store(&s_connect_pending, false);
+            s_join_failure = "timeout";
             return false;
         }
     }
@@ -258,17 +343,23 @@ bool wifi_mgr_connect(const char *ssid, const char *password, int timeout_ms) {
     if (password) memcpy(s_target.password, password, strnlen(password, 64));
 
     bool have_bssid = false;
+    int cached_rssi = 0;
+    taskENTER_CRITICAL();
     for (int i = 0; i < s_bssid_cache_count; i++) {
         if (strcmp(s_bssid_cache[i].ssid, ssid) == 0) {
             memcpy(s_target.bssid, s_bssid_cache[i].bssid, 6);
             s_target.bssid_set = true;
             s_target.channel = s_bssid_cache[i].channel;
+            cached_rssi = s_bssid_cache[i].rssi;
             have_bssid = true;
-            ESP_LOGI(TAG, "using cached BSSID %02x:%02x:%02x:%02x:%02x:%02x ch%d (rssi %d)", s_target.bssid[0],
-                     s_target.bssid[1], s_target.bssid[2], s_target.bssid[3], s_target.bssid[4],
-                     s_target.bssid[5], s_target.channel, s_bssid_cache[i].rssi);
             break;
         }
+    }
+    taskEXIT_CRITICAL();
+    if (have_bssid) {
+        ESP_LOGI(TAG, "using cached BSSID %02x:%02x:%02x:%02x:%02x:%02x ch%d (rssi %d)", s_target.bssid[0],
+                 s_target.bssid[1], s_target.bssid[2], s_target.bssid[3], s_target.bssid[4],
+                 s_target.bssid[5], s_target.channel, cached_rssi);
     }
     bool have_channel_hint = !have_bssid && s_channel_hint.channel != 0 && strcmp(s_channel_hint.ssid, ssid) == 0;
     if (have_channel_hint) {
@@ -295,7 +386,19 @@ bool wifi_mgr_connect(const char *ssid, const char *password, int timeout_ms) {
     EventBits_t bits = xEventGroupWaitBits(s_events, BIT_GOT_IP | BIT_FAIL, pdFALSE, pdFALSE, remaining);
     connected = (bits & BIT_GOT_IP) != 0;
     if (!connected && have_bssid) {
+        taskENTER_CRITICAL();
         s_bssid_cache_count = 0;   /* cached BSSID failed: next attempt scans */
+        taskEXIT_CRITICAL();
+    }
+    if (connected) cache_connected_ap(s_target.ssid); /* SYNC 14aa2e13 (#469) */
+    /* SYNC 093f5309 (#601): upstream maps the driver's disconnect reason to "not_found" / "wrong_password" /
+     * "no_ip" / "timeout". Here: associated but no address in time = "no_ip"; nothing heard back at all =
+     * "timeout"; a join the driver refused = "" (upstream's value for "the driver's reason says none of these").
+     * SYNC-TODO(#601): map wifi_mgmr_sta_info_reason_code_get() values to "not_found" / "wrong_password"; the BL
+     * codes need a board to confirm, so the phone gets wifi_failed without a reason for those two cases. */
+    if (!connected) {
+        EventBits_t now = xEventGroupGetBits(s_events);
+        s_join_failure = (now & BIT_CONNECTED) ? "no_ip" : (bits & BIT_FAIL) ? "" : "timeout";
     }
     if (!connected) {
         /* Stop the join so no late retry or association survives a reported failure. */
@@ -429,6 +532,7 @@ int wifi_mgr_scan(wifi_scan_entry_t *out, int max_entries, uint8_t channel, cons
         out[n].rssi = recs[i].rssi;
         out[n].auth_mode = recs[i].auth;
         int cached = -1;
+        taskENTER_CRITICAL();
         for (int j = 0; j < s_bssid_cache_count; j++) {
             if (strcmp(s_bssid_cache[j].ssid, ssid) == 0) { cached = j; break; }
         }
@@ -441,6 +545,7 @@ int wifi_mgr_scan(wifi_scan_entry_t *out, int max_entries, uint8_t channel, cons
             e->rssi = recs[i].rssi;
             e->channel = recs[i].channel;
         }
+        taskEXIT_CRITICAL();
         n++;
     }
     free(recs);
@@ -463,6 +568,34 @@ int wifi_mgr_scan_and_cache(void) {
     }
     free(fresh);
     return n > 0 ? n : 0;
+}
+
+/* SYNC 093f5309 (#657), upstream wifi_mgr_network_auth(): what kind of network ssid is, as the device hears it -
+ * PSK if an access point with that name asks for a password, in a scan for it alone or in the cached scan list;
+ * else OPEN; UNKNOWN if neither heard it. Scans: takes seconds. Differences from upstream (this port's scan results
+ * only say secured / not secured): never answers SAE, OWE or UNSUPPORTED - WEP / WPA-only / enterprise networks
+ * read as PSK and fail at the join instead. */
+wifi_known_auth_t wifi_mgr_network_auth(const char *ssid) {
+    if (!ssid || !ssid[0] || !s_cache_mutex) return WIFI_KNOWN_AUTH_UNKNOWN;
+    bool heard = false, secured = false;
+    wifi_scan_entry_t *found = calloc(MAX_CACHED_SCANS, sizeof(*found));
+    if (found) {
+        int n = wifi_mgr_scan(found, MAX_CACHED_SCANS, 0, ssid);
+        for (int i = 0; i < n; i++) {
+            if (strcmp(found[i].ssid, ssid) != 0) continue;
+            heard = true;
+            if (wifi_mgr_authmode_asks_password(found[i].auth_mode)) secured = true;
+        }
+        free(found);
+    }
+    xSemaphoreTake(s_cache_mutex, portMAX_DELAY);
+    for (int i = 0; i < s_cache_count; i++) {
+        if (strcmp(s_cache[i].ssid, ssid) != 0) continue;
+        heard = true;
+        if (wifi_mgr_authmode_asks_password(s_cache[i].auth_mode)) secured = true;
+    }
+    xSemaphoreGive(s_cache_mutex);
+    return !heard ? WIFI_KNOWN_AUTH_UNKNOWN : secured ? WIFI_KNOWN_AUTH_PSK : WIFI_KNOWN_AUTH_OPEN;
 }
 
 bool wifi_mgr_cached_scan_has(const char *ssid) {
@@ -512,6 +645,22 @@ int wifi_mgr_scan_and_merge_cache(void) {
     ESP_LOGI(TAG, "merged scan: %d fresh, %d cached total", n, total);
     return total;
 }
+
+/* SYNC 14aa2e13: port-side hooks for port/hl_link_app.c (not in wifi_mgr.h).
+ * hl_wifi_mgr_note_ip_up(): the app saw the IP come up (its once-a-second poll): cache the AP now associated with,
+ * for the SSID of the last connect target (also right after a post-association reconnect). Task context.
+ * hl_wifi_mgr_last_disconnect_reason(): reason of the last DISCONNECTED event (for the link_events history). */
+void hl_wifi_mgr_note_ip_up(void) {
+    if (!s_inited || !wifi_mgr_is_connected()) return;
+    char ssid[33];
+    taskENTER_CRITICAL();
+    memcpy(ssid, s_target.ssid, sizeof(ssid));
+    taskEXIT_CRITICAL();
+    ssid[sizeof(ssid) - 1] = '\0';
+    cache_connected_ap(ssid);
+}
+
+unsigned hl_wifi_mgr_last_disconnect_reason(void) { return atomic_load(&s_last_disconnect_reason); }
 
 /* Test/diagnostic hook (not in wifi_mgr.h). */
 void hl_wifi_mgr_debug(int *retry, int *backoff_ms, bool *keep, bool *connecting) {

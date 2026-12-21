@@ -5,6 +5,13 @@ of earlier builds has been done on real B1 boards with Bouffalo's Windows flashi
 page. The `make flash` route below has NOT been exercised from this repository; treat it as the SDK's standard
 procedure, not as a tested step.
 
+## Route 0: the flashing page in this repository (tested on a B1 board, 2026-12-21)
+
+`webflash/` (also at <https://thirdreality.github.io/homelink-dongle/webflash/>) flashes the whole image over USB
+serial without the key: the board's USB serial chip drives reset and boot. It then stores the owner's Muse SDK
+token on the dongle. Steps are in `README.md`, "Update a dongle from the browser". Flashing keeps the settings
+partition, so Wi-Fi, pairing and a stored token stay.
+
 ## Download mode
 
 `GPIO36` is the user key and also the ROM boot strap. Hold the key while applying power (or while resetting) to

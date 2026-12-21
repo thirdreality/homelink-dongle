@@ -14,6 +14,11 @@ int64_t test_now = 1;
 int test_fuse_state, test_efuse_reads;
 #include "link_pairing.c"
 
+/* SYNC 14aa2e13: link_pairing.c draws through upstream's secure_random.c (compiled in), which asks whether a radio
+ * is on. The interop "device" always has its BT controller enabled. */
+#include "esp_bt.h"
+esp_bt_controller_status_t esp_bt_controller_get_status(void) { return ESP_BT_CONTROLLER_STATUS_ENABLED; }
+
 static char line[1 << 16];
 
 int main(void) {
@@ -42,11 +47,16 @@ int main(void) {
         } else if (!strcmp(line, "ARM")) {
             printf("GEN %d\n", link_pairing_arm_confirmation(gen) ? 1 : 0);
         } else if (!strcmp(line, "PRESS")) {
-            uint32_t g = link_pairing_confirm_active_session();
+            /* SYNC 14aa2e13 (#453): a press only confirms when it BEGAN at or after the prompt (ARM). test_now is the
+             * fake clock, so this is "a press that started now". */
+            uint32_t g = link_pairing_confirm_active_session(test_now);
             if (g) gen = g; /* a refused press must not clobber the session generation */
             printf("GEN %lu\n", (unsigned long)g);
         } else if (!strncmp(line, "STATUS ", 7)) {
-            char *env = link_pairing_encrypt_status(line + 7, gen, NULL);
+            /* SYNC 093f5309 (#601): "STATUS <status>" or "STATUS <status> <reason>" */
+            char *reason = strchr(line + 7, ' ');
+            if (reason) *reason++ = '\0';
+            char *env = link_pairing_encrypt_status(line + 7, reason, gen, NULL);
             if (env) printf("OK %s\n", env); else printf("ERR none\n");
             free(env);
         } else if (!strncmp(line, "JSONOUT ", 8)) {

@@ -38,4 +38,9 @@
 #define IP_NAPT                       1
 #define IP_NAPT_MAX                   128
 #define IP_PORTMAP_MAX                8
+/* SYNC 14aa2e13: muse/tunnel_relay.c (linked for real) joins multicast groups and sets the multicast TTL; same
+ * three switches as the target's PSRAM build (lwipopts_user.h). */
+#define LWIP_IGMP                     1
+#define LWIP_MULTICAST_TX_OPTIONS     1
+#define SO_REUSE                      1
 #define LWIP_RAND()                   ((u32_t)rand())

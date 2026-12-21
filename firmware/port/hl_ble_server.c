@@ -35,6 +35,7 @@
 #include "cJSON.h"
 #include "config_store.h"
 #include "link_pairing.h"
+#include "muse_server_hosts.h"   /* SYNC 14aa2e13 (#505) */
 #include "hl_ble_plat.h"
 #include "hl_ble_server_ext.h"
 
@@ -48,6 +49,12 @@
 #define xTaskCreate(fn, name, bytes, arg, prio, handle) \
     xTaskCreate((fn), (name), (uint16_t)((bytes) / sizeof(StackType_t)), (arg), (prio), (handle))
 #endif
+/* SYNC 14aa2e13: upstream starts the provisioning task through helper_task.h (muse/helper_task.h, verbatim).
+ * CONFIG_HOMEHUB_SETUP_TASKS_IN_PSRAM is not defined here, so it is a plain xTaskCreate/vTaskDelete. It must be
+ * included AFTER the bytes->words xTaskCreate macro above so the inline wrapper converts the stack size too. */
+#include "helper_task.h"
+
+#define PROVISION_STACK 8192   /* upstream value when CONFIG_MUSE_GADGET_BLE_STANDALONE is off */
 
 static const char *TAG = "link.ble";
 
@@ -104,6 +111,13 @@ typedef struct {
     char *api_url;
     char *api_url_v2;
     char *noise_host;
+    wifi_known_auth_t auth;        /* SYNC 093f5309 (#657): provision_v2 "auth", as upstream */
+    bool proxy_present;            /* SYNC 14aa2e13 (#437): as upstream; always OFF here, see handle_command */
+    network_proxy_config_t proxy;
+    /* SYNC 093f5309 (#644): the VM the phone was on during setup ("" = none named), as upstream.
+     * Upstream's has_device_key/device_key members exist only to carry a parsed device key; this build has
+     * CONFIG_HOMEHUB_DEVICE_KEY_AUTH off, where upstream ignores the fields and passes NULL - so they are not kept. */
+    char preferred_vm_id[DEVICE_KEY_VM_ID_MAX + 1];
     uint32_t session_generation;
 } provision_args_t;
 
@@ -141,6 +155,7 @@ static void provision_task(void *arg) {
         && link_pairing_provisioning_session_valid(a->session_generation)) {
         s_cb.on_provision(a->ssid ? a->ssid : "",
                           a->password ? a->password : "",
+                          a->auth,
                           a->access_token ? a->access_token : "",
                           a->refresh_token ? a->refresh_token : "",
                           a->username ? a->username : "",
@@ -149,8 +164,12 @@ static void provision_task(void *arg) {
                           a->api_url ? a->api_url : "",
                           a->api_url_v2 ? a->api_url_v2 : "",
                           a->noise_host ? a->noise_host : "",
+                          a->proxy_present ? &a->proxy : NULL,
+                          NULL, /* device key: CONFIG_HOMEHUB_DEVICE_KEY_AUTH is off (fields ignored, as upstream) */
+                          a->preferred_vm_id,
                           a->session_generation);
     }
+    network_proxy_wipe(&a->proxy, sizeof(a->proxy));
     secure_free_str(a->ssid);
     secure_free_str(a->password);
     secure_free_str(a->access_token);
@@ -162,7 +181,7 @@ static void provision_task(void *arg) {
     secure_free_str(a->noise_host);
     free(a);
     stack_monitor_record(NULL);
-    vTaskDelete(NULL);
+    helper_task_delete(NULL);
 }
 
 static void scan_task(void *arg) {
@@ -175,14 +194,16 @@ static void scan_task(void *arg) {
 typedef struct {
     char *url;
     bool force;
+    uint32_t session_generation; /* SYNC 093f5309: as upstream, the originating provisioning generation */
 } ota_args_t;
 
 static void ble_ota_task(void *arg) {
     ota_args_t *a = (ota_args_t *)arg;
-    if (s_cb.on_ota) {
-        s_cb.on_ota(a->url ? a->url : "", a->force);
+    if (s_cb.on_ota
+        && link_pairing_provisioning_session_valid(a->session_generation)) {
+        s_cb.on_ota(a->url ? a->url : "", a->force, a->session_generation);
     }
-    free(a->url);
+    secure_free_str(a->url);
     free(a);
     stack_monitor_record(NULL);
     vTaskDelete(NULL);
@@ -194,6 +215,32 @@ static const char *optional_ota_url(cJSON *root) {
         u = cJSON_GetObjectItem(root, "url");
     }
     return (cJSON_IsString(u) && u->valuestring) ? u->valuestring : "";
+}
+
+/* SYNC 14aa2e13 (#505), as upstream ble_server.c: setup may name the hosts the device sends its credentials to; a
+ * host this build doesn't allow (muse_server_hosts.h) refuses the whole command before any of it is applied. */
+static const char *optional_str(cJSON *root, const char *key) {
+    cJSON *item = cJSON_GetObjectItem(root, key);
+    return (cJSON_IsString(item) && item->valuestring) ? item->valuestring : "";
+}
+
+static bool setup_hosts_allowed(cJSON *root) {
+    return muse_server_api_allowed(optional_str(root, "api_url"))
+           && muse_server_api_allowed(optional_str(root, "api_url_v2"))
+           && muse_server_noise_allowed(optional_str(root, "noise_host"));
+}
+
+/* SYNC 093f5309 (#644), upstream ble_server.c copy_preferred_vm_id(), unchanged: only a hint, so a value that isn't
+ * a VM id is dropped rather than refusing the setup. */
+static void copy_preferred_vm_id(cJSON *root, char out[DEVICE_KEY_VM_ID_MAX + 1]) {
+    out[0] = '\0';
+    cJSON *item = cJSON_GetObjectItem(root, "preferred_vm_id");
+    if (!item || (cJSON_IsString(item) && item->valuestring && !item->valuestring[0])) return;   // none named
+    if (!cJSON_IsString(item) || !device_key_vm_id_valid(item->valuestring)) {
+        ESP_LOGW(TAG, "provision_v2: preferred_vm_id isn't a VM id; ignored");
+        return;
+    }
+    memcpy(out, item->valuestring, strlen(item->valuestring) + 1);   // valid: at most DEVICE_KEY_VM_ID_MAX
 }
 
 static bool optional_ota_force(cJSON *root) {
@@ -307,7 +354,14 @@ static void dispatch_command_ex(const uint8_t *data, size_t len, bool decrypted)
     const char *act = (cJSON_IsString(action) && action->valuestring) ? action->valuestring : "";
     ESP_LOGI(TAG, "RX action: %s", act);
 
-    if (!decrypted && strcmp(act, "pairing_client_hello") == 0 && config_setup_complete()) {
+    /* SYNC 093f5309: upstream reads the setup marker as one of three (config_setup_t). */
+    config_setup_t setup = config_setup_state();
+    if (!decrypted && strcmp(act, "pairing_client_hello") == 0 && setup == CONFIG_SETUP_UNKNOWN) {
+        // A setup marker that can't be read (config_setup_t): no setup of any kind, first or again, starts on what
+        // may be an owner's. The next boot decides (an owner's reset still works).
+        ESP_LOGW(TAG, "pairing_client_hello: the setup marker can't be read: refused");
+        ble_server_send_status("error_pairing_unavailable");
+    } else if (!decrypted && strcmp(act, "pairing_client_hello") == 0 && setup == CONFIG_SETUP_DONE) {
         // BLE outlives setup only for a companion service (Muse phone setup).
         // Re-pairing goes through unpair/reset, never a new session here.
         ble_server_send_status("error_pairing_unavailable");
@@ -381,10 +435,13 @@ static void dispatch_command_ex(const uint8_t *data, size_t len, bool decrypted)
                     delete_command_json(root, decrypted);
                     return;
                 }
-                if (xTaskCreate(ble_ota_task, "ble_ota", 4096, a, 5, NULL) != pdPASS) {
-                    free(a->url);
+                a->session_generation = link_pairing_mark_provisioning_active();
+                if (a->session_generation == 0
+                    || xTaskCreate(ble_ota_task, "ble_ota", 4096, a, 5, NULL) != pdPASS) {
+                    uint32_t generation = a->session_generation;
+                    secure_free_str(a->url);
                     free(a);
-                    ble_server_send_status("error_operation_in_progress");
+                    ble_server_send_pairing_status("error_operation_in_progress", generation);
                 }
             }
         }
@@ -402,13 +459,35 @@ static void dispatch_command_ex(const uint8_t *data, size_t len, bool decrypted)
         cJSON *u = cJSON_GetObjectItem(root, "username");
         cJSON *tt = cJSON_GetObjectItem(root, "token_type");
         const char *ota_url = optional_ota_url(root);
-        if (!cJSON_IsString(s) || !cJSON_IsString(p) || !cJSON_IsString(at)
-            || !s->valuestring || !p->valuestring || !at->valuestring
-            || !*s->valuestring || !*p->valuestring || !*at->valuestring
-            || !cJSON_IsString(rt) || !rt->valuestring || !*rt->valuestring
-            || !cJSON_IsString(tt) || !tt->valuestring
-            || strcmp(tt->valuestring, "device") != 0) {
+        if (*ota_url && config_setup_complete()) {
+            // Setting a set-up gadget up again never takes an image to install.
+            ESP_LOGW(TAG, "provision on a set-up gadget: ota_url ignored");
+            ota_url = "";
+        }
+        /* SYNC 14aa2e13: the checks below are upstream's (ble_server.c dispatch_command_ex, provision_v2 block).
+         * Home Link never calls link_pairing_set_wifi_mode(), so wifi is LINK_WIFI_REQUIRED and token_only is
+         * always false: same accept/reject set as before the sync. */
+        link_wifi_mode_t wifi = link_pairing_wifi_mode();
+        bool tokens_ok = cJSON_IsString(at) && at->valuestring && *at->valuestring
+                         && cJSON_IsString(rt) && rt->valuestring && *rt->valuestring
+                         && cJSON_IsString(tt) && tt->valuestring
+                         && strcmp(tt->valuestring, "device") == 0;
+        // The password is a string, which may be empty: an open network
+        // has none.
+        bool wifi_ok = cJSON_IsString(s) && cJSON_IsString(p)
+                       && s->valuestring && p->valuestring
+                       && *s->valuestring;
+        // A gadget whose Wi-Fi is optional or absent provisions tokens only
+        // when ssid and password are both absent or empty.
+        bool token_only = wifi != LINK_WIFI_REQUIRED
+                          && (!s || (cJSON_IsString(s) && s->valuestring && !*s->valuestring))
+                          && (!p || (cJSON_IsString(p) && p->valuestring && !*p->valuestring));
+        if (tokens_ok && wifi == LINK_WIFI_NONE && !token_only) {
+            ble_server_send_status("error_wifi_unsupported");
+        } else if (!tokens_ok || (!token_only && !wifi_ok)) {
             ble_server_send_status("error_missing_credentials");
+        } else if (!setup_hosts_allowed(root)) {
+            ble_server_send_status("error_invalid_host");
         } else {
             provision_args_t *a = calloc(1, sizeof(*a));
             if (!a) {
@@ -416,47 +495,90 @@ static void dispatch_command_ex(const uint8_t *data, size_t len, bool decrypted)
                 delete_command_json(root, decrypted);
                 return;
             }
-            a->ssid = dup_str(s->valuestring);
-            a->password = dup_str(p->valuestring);
-            a->access_token = dup_str(at->valuestring);
-            if (cJSON_IsString(rt) && rt->valuestring) {
-                a->refresh_token = dup_str(rt->valuestring);
+            /* SYNC 14aa2e13 (#437): parsed as upstream. Home Link has no HTTP/SOCKS5 proxy transport
+             * (port/hl_sync_shims.c), so a setup that asks for a proxy is refused here with upstream's
+             * "error_invalid_proxy" status instead of being stored and then failing every connection. */
+            cJSON *proxy = cJSON_GetObjectItemCaseSensitive(root, "proxy");
+            a->proxy_present = proxy != NULL;
+            if (!network_proxy_parse(proxy, &a->proxy) || a->proxy.type != NETWORK_PROXY_OFF) {
+                network_proxy_wipe(&a->proxy, sizeof(a->proxy));
+                free(a);
+                ble_server_send_status("error_invalid_proxy");
+                delete_command_json(root, decrypted);
+                return;
             }
-            if (cJSON_IsString(u) && u->valuestring) {
+            copy_preferred_vm_id(root, a->preferred_vm_id);
+            // Token-only: no ssid reaches on_provision, which skips Wi-Fi.
+            if (!token_only) {
+                a->ssid = dup_str(s->valuestring);
+                a->password = dup_str(p->valuestring);
+                // The network's kind, when the app says it (protocols/README.md;
+                // null is none): a value that isn't a kind this firmware knows
+                // is refused there.
+                cJSON *wa = cJSON_GetObjectItemCaseSensitive(root, "auth");
+                a->auth = !wa || cJSON_IsNull(wa) ? WIFI_KNOWN_AUTH_UNKNOWN
+                        : cJSON_IsString(wa) ? wifi_known_auth_from_name(wa->valuestring)
+                        : WIFI_KNOWN_AUTH_UNSUPPORTED;
+            }
+            a->access_token = dup_str(at->valuestring);
+            a->refresh_token = dup_str(rt->valuestring);
+            if (wifi != LINK_WIFI_NONE && cJSON_IsString(u) && u->valuestring) {
                 a->username = dup_str(u->valuestring);
             }
-            if (*ota_url) {
+            if (*ota_url && !token_only) {
                 a->ota_url = dup_str(ota_url);
                 a->ota_force = optional_ota_force(root);
+            }
+            // On a gadget an empty ssid means token-only, so out of memory
+            // must not turn a Wi-Fi request into one.
+            if (wifi != LINK_WIFI_REQUIRED
+                && (!a->access_token || !a->refresh_token
+                    || (!token_only && (!a->ssid || !a->password)))) {
+                secure_free_str(a->ssid);
+                secure_free_str(a->password);
+                secure_free_str(a->access_token);
+                secure_free_str(a->refresh_token);
+                secure_free_str(a->username);
+                secure_free_str(a->ota_url);
+                network_proxy_wipe(&a->proxy, sizeof(a->proxy));
+                free(a);
+                ble_server_send_status("error_operation_in_progress");
+                delete_command_json(root, decrypted);
+                return;
+            }
+            if (*ota_url && !token_only) {
                 if (!a->ota_url) {
                     secure_free_str(a->ssid);
                     secure_free_str(a->password);
                     secure_free_str(a->access_token);
                     secure_free_str(a->refresh_token);
                     secure_free_str(a->username);
+                    network_proxy_wipe(&a->proxy, sizeof(a->proxy));
                     free(a);
                     ble_server_send_status("error_operation_in_progress");
                     delete_command_json(root, decrypted);
                     return;
                 }
             }
+            // Endpoints let a device that joins Wi-Fi later reach Muse; a
+            // device without Wi-Fi has no use for them.
             cJSON *au = cJSON_GetObjectItem(root, "api_url");
-            if (cJSON_IsString(au) && au->valuestring && *au->valuestring) {
+            if (wifi != LINK_WIFI_NONE && cJSON_IsString(au) && au->valuestring && *au->valuestring) {
                 a->api_url = dup_str(au->valuestring);
             }
             // Older firmware ignores api_url_v2 and keeps reading api_url.
             cJSON *au2 = cJSON_GetObjectItem(root, "api_url_v2");
-            if (cJSON_IsString(au2) && au2->valuestring && *au2->valuestring) {
+            if (wifi != LINK_WIFI_NONE && cJSON_IsString(au2) && au2->valuestring && *au2->valuestring) {
                 a->api_url_v2 = dup_str(au2->valuestring);
             }
             cJSON *nh = cJSON_GetObjectItem(root, "noise_host");
-            if (cJSON_IsString(nh) && nh->valuestring && *nh->valuestring) {
+            if (wifi != LINK_WIFI_NONE && cJSON_IsString(nh) && nh->valuestring && *nh->valuestring) {
                 a->noise_host = dup_str(nh->valuestring);
             }
             // 8 KB stack — mbedtls 3.6 needs more stack during the TLS handshake (upstream value).
             a->session_generation = link_pairing_mark_provisioning_active();
             if (a->session_generation == 0
-                || xTaskCreate(provision_task, "prov", 8192, a, 5, NULL) != pdPASS) {
+                || helper_task_create(provision_task, "prov", PROVISION_STACK, a, 5, NULL) != pdPASS) {
                 uint32_t generation = a->session_generation;
                 secure_free_str(a->ssid);
                 secure_free_str(a->password);
@@ -467,6 +589,7 @@ static void dispatch_command_ex(const uint8_t *data, size_t len, bool decrypted)
                 secure_free_str(a->api_url);
                 secure_free_str(a->api_url_v2);
                 secure_free_str(a->noise_host);
+                network_proxy_wipe(&a->proxy, sizeof(a->proxy));
                 free(a);
                 ble_server_send_pairing_status("error_operation_in_progress", generation);
                 ble_server_disconnect_pairing_session(generation);
@@ -647,12 +770,12 @@ static bool send_chunked_locked(const char *data, uint32_t record_generation) {
     return true;
 }
 
-static bool send_status(const char *status, uint32_t generation) {
+static bool send_status(const char *status, const char *reason, uint32_t generation) {
     if (!status || !s_tx_mutex || s_shutting_down) return false;
     bool sent = false;
     xSemaphoreTake(s_tx_mutex, portMAX_DELAY);
     uint32_t record_generation = 0;
-    char *encrypted = link_pairing_encrypt_status(status, generation, &record_generation);
+    char *encrypted = link_pairing_encrypt_status(status, reason, generation, &record_generation);
     if (encrypted) {
         snprintf(s_last_status, sizeof(s_last_status), "encrypted_status");
         sent = send_chunked_locked(encrypted, record_generation);
@@ -667,16 +790,26 @@ static bool send_status(const char *status, uint32_t generation) {
         sent = notify_payload((const uint8_t *)s_last_status, n);
     }
     xSemaphoreGive(s_tx_mutex);
-    if (sent) ESP_LOGI(TAG, "status: %s", status);
+    if (sent && reason && *reason) {
+        ESP_LOGI(TAG, "status: %s (%s)", status, reason);
+    } else if (sent) {
+        ESP_LOGI(TAG, "status: %s", status);
+    }
     return sent;
 }
 
 void ble_server_send_status(const char *status) {
-    send_status(status, 0);
+    send_status(status, NULL, 0);
 }
 
 bool ble_server_send_pairing_status(const char *status, uint32_t generation) {
-    return generation != 0 && send_status(status, generation);
+    return generation != 0 && send_status(status, NULL, generation);
+}
+
+/* SYNC 093f5309 (#601), as upstream: the same, with why: {"type":"status","status":...,"reason":...}. */
+bool ble_server_send_pairing_status_reason(const char *status, const char *reason,
+                                           uint32_t generation) {
+    return generation != 0 && send_status(status, reason, generation);
 }
 
 void ble_server_send_chunked(const char *data) {
@@ -836,7 +969,7 @@ static void start_advertising(void) {
     if (s_shutting_down) return;
     // The companion service keeps the device visible after setup.
     if (!s_companion_advertising) {
-        if (config_setup_complete()) return;
+        if (!config_setup_unset()) return;   // set up, or a marker that can't be read (SYNC 093f5309, as upstream)
         if (!s_advertising_enabled) return;
     }
     if (s_conn_handle != HL_BLE_CONN_NONE) return;
@@ -846,7 +979,7 @@ static void start_advertising(void) {
     // When only the companion service is advertising (after setup), advertise
     // slowly: each advertising event takes the shared radio from Wi-Fi. Setup
     // keeps the fast 30-60 ms default.
-    if (config_setup_complete() || !s_advertising_enabled) {
+    if (!config_setup_unset() || !s_advertising_enabled) {
         advp.itvl_min_ms = (uint16_t)s_companion_interval_ms;
         advp.itvl_max_ms = (uint16_t)(s_companion_interval_ms + 20);
     }
@@ -856,7 +989,7 @@ static void start_advertising(void) {
     // Manufacturer data: 0xFFFF (test/unassigned company ID) + 1 byte paired flag.
     advp.mfg[0] = 0xFF;
     advp.mfg[1] = 0xFF;
-    advp.mfg[2] = config_setup_complete() ? 0x01 : 0x00;
+    advp.mfg[2] = !config_setup_unset() ? 0x01 : 0x00;
     // Scan response: complete local name.
     advp.name = s_device_name;
 

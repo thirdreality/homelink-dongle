@@ -324,6 +324,13 @@ static int do_one(struct hl_http_client *c) {
         goto out;
     }
     c->status = status;
+    /* SYNC 093f5309: vm_api.c notes "the API answered" as soon as the status line is in (ESP-IDF
+     * HTTP_EVENT_ON_STATUS_CODE), before headers and body. */
+    if (c->cfg.event_handler) {
+        esp_http_client_event_t ev = { .event_id = HTTP_EVENT_ON_STATUS_CODE, .client = c,
+                                       .user_data = c->cfg.user_data };
+        (void)c->cfg.event_handler(&ev);
+    }
     long clen = -1;
     bool chunked = false;
     free(c->location);
@@ -344,6 +351,13 @@ static int do_one(struct hl_http_client *c) {
         if (!strcasecmp(line, "Content-Length")) clen = strtol(v, NULL, 10);
         else if (!strcasecmp(line, "Transfer-Encoding") && has_token_ci(v, "chunked")) chunked = true;
         else if (!strcasecmp(line, "Location")) c->location = dup_s(v);
+        /* SYNC 14aa2e13: vm_api.c now reads the response's Date header through HTTP_EVENT_ON_HEADER (as ESP-IDF
+         * reports every response header). Headers longer than HDR_LINE_MAX were truncated by rd_line_ex above. */
+        if (c->cfg.event_handler) {
+            esp_http_client_event_t ev = { .event_id = HTTP_EVENT_ON_HEADER, .client = c,
+                                           .user_data = c->cfg.user_data, .header_key = line, .header_value = v };
+            (void)c->cfg.event_handler(&ev);
+        }
     }
     int br = chunked ? rd_chunked(r, c) : rd_body(r, c, clen);
     if (br != 0) ESP_LOGW(TAG, "body from %s incomplete (status %d)", u.host, status);
@@ -359,7 +373,9 @@ out:
 
 esp_err_t esp_http_client_perform(esp_http_client_handle_t c) {
     if (!c) return ESP_ERR_INVALID_ARG;
-    for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    /* SYNC 093f5309: esp_http_client_config_t.max_redirection_count (redirects followed inside this call). */
+    int max_hops = c->cfg.max_redirection_count > 0 ? c->cfg.max_redirection_count : MAX_REDIRECTS;
+    for (int hop = 0; hop <= max_hops; hop++) {
         c->status = 0;
         int rc = do_one(c);
         if (rc != 0) {

@@ -113,6 +113,12 @@ static size_t max_batch_bytes, max_batch_pkts;
 static struct { uint8_t d[1600]; size_t n; } tun_rx[MAXPK], wifi_tx[MAXPK];
 static int n_tun_rx, n_wifi_tx, n_wifi_arp;
 void noise_tunnel_set_packet_cb(noise_tunnel_packet_cb cb) { pkt_cb = cb; }
+/* SYNC 14aa2e13: tunnel_netif.c registers a tunnel-open callback (it resets the relay state). Kept so the test can
+ * fire it; nothing in the 4268880-era checks depends on it. */
+static void (*open_cb)(void);
+void noise_tunnel_set_open_cb(void (*cb)(void)) { open_cb = cb; }
+/* SYNC 14aa2e13: needed by muse/tunnel_relay.c. Only tunnel_relay_forward() (net.forward, not called here) asks. */
+bool noise_tunnel_is_connected(void) { return pkt_cb != NULL; }
 uint8_t *noise_tunnel_acquire_batch(size_t *cap) {
     if (batch_deny || batch_busy) return NULL;
     batch_busy = 1;
@@ -139,6 +145,8 @@ void noise_tunnel_abort_batch(uint8_t *buf) { (void)buf; n_abort++; batch_busy =
 
 /* ---------------------------------------------------------------- "Wi-Fi" netif */
 static struct netif wifi;
+/* SYNC 14aa2e13: muse/tunnel_relay.c asks wifi_mgr for the LAN netif (esp_netif_t is struct netif on this port). */
+struct netif *wifi_mgr_get_netif(void) { return &wifi; }
 static const struct eth_addr peer_mac = {{0x02, 0x11, 0x22, 0x33, 0x44, 0x50}};
 static const uint8_t wifi_mac[6] = {0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0x47};
 static uint8_t last_eth_dst[6];

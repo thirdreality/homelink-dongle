@@ -35,6 +35,19 @@ typedef enum {
     LED_STATE_WS_DISCONNECTED,
     LED_STATE_UNPAIRED,
     LED_STATE_ERROR,
+    // Device-key session failures (none erases the key; the device keeps retrying).
+    // The VM does not know the key (close 4404) or revoked it (4410): re-pair.
+    LED_STATE_DEVICE_RELINK_NEEDED,
+    // The VM's device store is locked until the owner unlocks it (4423).
+    LED_STATE_DEVICE_WAITING_UNLOCK,
+    // The VM refused the device session (4403).
+    LED_STATE_DEVICE_REJECTED,
+    // The VM's auth service is unavailable (4503).
+    LED_STATE_DEVICE_AUTH_UNAVAILABLE,
+    // The VM could not prove it holds the device key.
+    LED_STATE_VM_PROOF_MISMATCH,
+    // The VM's attestation did not verify.
+    LED_STATE_ATTESTATION_FAILED,
 } led_state_t;
 
 bool led_status_init(void);
@@ -47,9 +60,12 @@ void led_status_set_title(const char *title);
 // display.
 bool led_status_display_info(int *width, int *height);
 // Bits per pixel the screen shows: 16 for the RGB565 colour LCDs, 4 for
-// six-colour e-paper (the reTerminal E1002's Spectra 6), 1 for black and
-// white e-paper, 0 without a display.
+// six-colour e-paper (the reTerminal E1002's Spectra 6), 2 for four-colour or
+// four-gray e-paper, 1 for black and white e-paper and LED matrices, 0
+// without a display.
 int led_status_display_bits(void);
+// Whether the screen is round (corners cut off): the full UI's round panels.
+bool led_status_display_round(void);
 // Draw w x h pixels at (x, y). `pixels` holds RGB565, 2 bytes each with the
 // high byte first, left to right and top to bottom; at most 23 full rows'
 // worth per call. The first call replaces the animation and title until
@@ -59,8 +75,15 @@ int led_status_display_bits(void);
 bool led_status_draw_rect(int x, int y, int w, int h, const uint16_t *pixels);
 // The image is complete: e-paper refreshes now, and returns once it has
 // (a second or two in black and white, about 30 s in six colours). LCDs have
-// shown each draw already.
-void led_status_draw_done(void);
+// shown each draw already. False when the screen couldn't show it (a failed
+// e-paper refresh).
+bool led_status_draw_done(void);
+
+#if CONFIG_HOMEHUB_LED_BACKEND_OLIGHKER_AIO_01_EPD420_4C
+// Commit a decoded image or discard its staged pixels on fetch failure.
+bool epd420_begin_image(void);
+bool epd420_finish_image(bool decoded);
+#endif
 // Clear the image and bring back the animation and title.
 void led_status_show_animation(void);
 
@@ -83,3 +106,18 @@ void led_status_set_level(float level);
 // Show the speaker volume (0 to 100) on the ring for a moment, over whatever
 // it shows.
 void led_status_show_volume(int percent);
+// Show for a moment that the wake word was turned on (the whole ring blue)
+// or off (one blue LED at the top), over whatever the ring shows.
+void led_status_show_wake_word(bool on);
+// Whether the board is listening for "Hey Muse" now: while it is, a
+// connected ring shows a faint blue instead of going dark.
+void led_status_set_wake_listening(bool on);
+
+// The bench switch is on for the connected central (bench.out=1, the
+// USB console's or the Nordic UART's): while on, screenless boards' "Bench"
+// mark: a blue double flash
+// 30/100/30 ms every 4 s at the lowest priority (only over a steady
+// connection colour; the voice states, the volume and any blinking or
+// breathing state win); "Bench - " before the status text on e-paper. Any
+// task. No-op on the Muse UI and on boards with no light.
+void led_status_set_bench(bool on);

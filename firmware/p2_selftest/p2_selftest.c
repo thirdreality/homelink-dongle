@@ -86,6 +86,11 @@ static int p2_test_cmd(int argc, char **argv) {
     T(config_is_provisioned());
     T(config_mark_setup_complete() && config_setup_complete());
     T(config_clear_setup());
+    /* SYNC 093f5309: after an owner reset config_store refuses every write until the next boot. TEST-ONLY: this
+     * command reopens them the way boot does so the wifi_known section below can write. p2_test erases the pairing
+     * and the saved Wi-Fi of the board it runs on (it always erased the pairing): reboot the board afterwards. */
+    T(!config_set_str("p2_frozen", "x"));
+    T(config_resume_owner_reset());
     T(config_key_lookup("access_token") == CONFIG_KEY_NOT_FOUND && config_key_lookup("vm_url") == CONFIG_KEY_NOT_FOUND
       && !config_setup_complete() && !config_is_provisioned());
     section("config_store (upstream)", f0, n0, t0);
@@ -95,8 +100,10 @@ static int p2_test_cmd(int argc, char **argv) {
     T(l != NULL);
     if (l) {
         T(wifi_known_forget_all());
-        T(wifi_known_remember("p2-netA", "passA", 0) && wifi_known_remember("p2-netB", "passB", 1)
-          && wifi_known_remember("p2-netC", "", 0));
+        /* SYNC 093f5309: wifi_known_remember() gained the network's kind (wifi_known_auth_t) */
+        T(wifi_known_remember("p2-netA", "passA", WIFI_KNOWN_AUTH_PSK, 0)
+          && wifi_known_remember("p2-netB", "passB", WIFI_KNOWN_AUTH_PSK, 1)
+          && wifi_known_remember("p2-netC", "", WIFI_KNOWN_AUTH_OPEN, 0));
         T(wifi_known_load(l) == 3 && !strcmp(l->nets[0].ssid, "p2-netC") && l->nets[1].hidden
           && !strcmp(l->nets[2].password, "passA"));
         T(wifi_known_forget("p2-netB") && wifi_known_load(l) == 2);
@@ -120,7 +127,10 @@ static int p2_test_cmd(int argc, char **argv) {
     f0 = s_fail; n0 = s_n; t0 = xTaskGetTickCount();
     printf("[p2]   node_id=%s ble_name=%s mac=%s sdk_token=%s\r\n", identity_node_id(), identity_ble_name(),
            identity_mac(), identity_sdk_token() ? "set" : "none");
-    T(strlen(identity_node_id()) == 15 && !strncmp(identity_node_id(), "homelink-", 9));
+    /* SYNC 093f5309: upstream default identity (MUSE_NODE_ID_PREFIX not defined): a device that is not set up reads
+     * gadget-XXXXXX; one set up by a sync1/sync2 build keeps its stored homelink-XXXXXX. */
+    T((strlen(identity_node_id()) == 13 && !strncmp(identity_node_id(), "gadget-", 7))
+      || (strlen(identity_node_id()) == 15 && !strncmp(identity_node_id(), "homelink-", 9)));
     T(strcmp(identity_mac(), "00:00:00:00:00:00") != 0);
     section("identity (MAC from OTP)", f0, n0, t0);
 

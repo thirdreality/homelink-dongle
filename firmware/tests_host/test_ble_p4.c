@@ -13,6 +13,7 @@
 #include "semphr.h"
 #include "ble_server.h"
 #include "cJSON.h"
+#include "config_store.h" /* SYNC 093f5309: config_setup_t */
 #include "hl_ble_plat.h"
 #include "hl_ble_server_ext.h"
 #include "stack_monitor.h"
@@ -42,6 +43,12 @@ void stack_monitor_record(stack_monitor_t *s) { (void)s; }
 void mbedtls_platform_zeroize(void *b, size_t n) { memset(b, 0, n); }
 static bool setup_complete;
 bool config_setup_complete(void) { return setup_complete; }
+/* SYNC 093f5309: the setup marker is read as one of three (config_store.h config_setup_t). */
+static bool setup_unknown;
+config_setup_t config_setup_state(void) {
+    return setup_unknown ? CONFIG_SETUP_UNKNOWN : setup_complete ? CONFIG_SETUP_DONE : CONFIG_SETUP_UNSET;
+}
+bool config_setup_unset(void) { return config_setup_state() == CONFIG_SETUP_UNSET; }
 uint32_t esp_log_timestamp(void) { return now; }
 void esp_log_write(int l, const char *tag, const char *f, ...) { (void)l; (void)tag; (void)f; }
 
@@ -84,10 +91,89 @@ const char *__wrap_link_pairing_handle_client_hello(cJSON *root, char **response
     return __real_link_pairing_handle_client_hello(root, response_json);
 }
 
+/* SYNC 14aa2e13: a scripted CONFIRMED pairing session, so the decrypted provision_v2 checks of hl_ble_server.c
+ * (token pair, host allowlist #505, proxy #437) can be driven on the host. The P4 pairing stub never has a session;
+ * with fake_session set these wraps stand in for it (linked with --wrap, as the hello counter above):
+ *   pairing_encrypted -> decrypt returns g_plain; session is confirmed; provisioning generation = 77;
+ *   every status the server tries to send under the session is captured in g_enc_status (nothing is encrypted). */
+static int fake_session;
+static const char *g_plain;
+static char g_enc_status[64];
+const char *__real_link_pairing_decrypt_command(cJSON *root, char **plaintext_json);
+const char *__wrap_link_pairing_decrypt_command(cJSON *root, char **plaintext_json);
+const char *__wrap_link_pairing_decrypt_command(cJSON *root, char **plaintext_json) {
+    if (!fake_session) return __real_link_pairing_decrypt_command(root, plaintext_json);
+    *plaintext_json = strdup(g_plain);
+    return NULL;
+}
+bool __real_link_pairing_session_confirmed(void);
+bool __wrap_link_pairing_session_confirmed(void);
+bool __wrap_link_pairing_session_confirmed(void) { return fake_session ? true : __real_link_pairing_session_confirmed(); }
+uint32_t __real_link_pairing_mark_provisioning_active(void);
+uint32_t __wrap_link_pairing_mark_provisioning_active(void);
+uint32_t __wrap_link_pairing_mark_provisioning_active(void) {
+    return fake_session ? 77 : __real_link_pairing_mark_provisioning_active();
+}
+bool __real_link_pairing_provisioning_session_valid(uint32_t generation);
+bool __wrap_link_pairing_provisioning_session_valid(uint32_t generation);
+bool __wrap_link_pairing_provisioning_session_valid(uint32_t generation) {
+    return fake_session ? generation == 77 : __real_link_pairing_provisioning_session_valid(generation);
+}
+static char g_enc_reason[40];
+char *__real_link_pairing_encrypt_status(const char *status, const char *reason, uint32_t generation,
+                                         uint32_t *record_generation);
+char *__wrap_link_pairing_encrypt_status(const char *status, const char *reason, uint32_t generation,
+                                         uint32_t *record_generation);
+char *__wrap_link_pairing_encrypt_status(const char *status, const char *reason, uint32_t generation,
+                                         uint32_t *record_generation) {
+    if (fake_session) {
+        snprintf(g_enc_status, sizeof g_enc_status, "%s", status);
+        snprintf(g_enc_reason, sizeof g_enc_reason, "%s", reason ? reason : "(null)");
+    }
+    return __real_link_pairing_encrypt_status(status, reason, generation, record_generation);
+}
+static int prov_calls;
+static struct {
+    char ssid[40], password[40], access[40], refresh[40], api[64], api2[64], noise[64];
+    bool proxy_null, key_null;
+    uint32_t gen;
+    wifi_known_auth_t auth;
+    char vm[80];
+} prov;
+/* SYNC 093f5309: ble_provision_cb gained auth (#657), device_key (#588) and preferred_vm_id (#644). */
+static void on_prov(const char *ssid, const char *password, wifi_known_auth_t auth, const char *access_token,
+                    const char *refresh_token, const char *username, const char *ota_url, bool ota_force,
+                    const char *api_url, const char *api_url_v2, const char *noise_host,
+                    const network_proxy_config_t *proxy, const device_key_binding_t *device_key,
+                    const char *preferred_vm_id, uint32_t session_generation) {
+    (void)username; (void)ota_url; (void)ota_force;
+    prov_calls++;
+    prov.auth = auth;
+    prov.key_null = device_key == NULL;
+    snprintf(prov.vm, sizeof prov.vm, "%s", preferred_vm_id);
+    snprintf(prov.ssid, sizeof prov.ssid, "%s", ssid);
+    snprintf(prov.password, sizeof prov.password, "%s", password);
+    snprintf(prov.access, sizeof prov.access, "%s", access_token);
+    snprintf(prov.refresh, sizeof prov.refresh, "%s", refresh_token);
+    snprintf(prov.api, sizeof prov.api, "%s", api_url);
+    snprintf(prov.api2, sizeof prov.api2, "%s", api_url_v2);
+    snprintf(prov.noise, sizeof prov.noise, "%s", noise_host);
+    prov.proxy_null = proxy == NULL;
+    prov.gen = session_generation;
+}
+/* One decrypted command: returns the status the server answered with ("" = none). */
+static const char *dec(const char *plain) {
+    g_plain = plain;
+    g_enc_status[0] = 0;
+    rxs("{\"action\":\"pairing_encrypted\"}");
+    return g_enc_status;
+}
+
 int main(void) {
     ble_callbacks_t cb = {0};
     cb.on_client_connected = cc;
     cb.on_client_disconnected = cd;
+    cb.on_provision = on_prov;
     /* start + sync + advertising */
     ble_server_start("MuseGadget-3025D9", &cb);
     T(starts == 1 && !strcmp(last_name, "MuseGadget-3025D9") && ble_server_is_started() && !ble_server_is_synced());
@@ -254,11 +340,91 @@ int main(void) {
     ev(HL_BLE_EV_DISCONNECT, 0x13, 0);
     T(adv_starts == a0);
     setup_complete = false;
+    /* SYNC 093f5309: a setup marker that can't be read - no hello is taken and nothing advertises for setup */
+    ev(HL_BLE_EV_CONNECT, 0, 0);
+    ev(HL_BLE_EV_SUBSCRIBE, 0, 1);
+    setup_unknown = true;
+    hello0 = hello_calls;
+    rxs("{\"action\":\"pairing_client_hello\"}");
+    T(last_is("error_pairing_unavailable") && hello_calls == hello0);
+    a0 = adv_starts;
+    ev(HL_BLE_EV_DISCONNECT, 0x13, 0);
+    T(adv_starts == a0);
+    setup_unknown = false;
     /* stop_advertising / begin again */
     ble_server_begin_advertising();
     T(ble_server_is_advertising());
     ble_server_stop_advertising(false);
     T(!ble_server_is_advertising());
+    /* SYNC 14aa2e13: decrypted provision_v2 on a confirmed session (upstream ble_server.c dispatch, ported block).
+     * TEST-ONLY placeholder strings below; none is a real credential. */
+    {
+#define PV2 "{\"action\":\"provision_v2\",\"ssid\":\"net\",\"password\":\"pw-placeholder\","
+#define TOK "\"access_token\":\"acc-placeholder\",\"refresh_token\":\"ref-placeholder\",\"token_type\":\"device\""
+        ble_server_begin_advertising();
+        ev(HL_BLE_EV_CONNECT, 0, 0);
+        ev(HL_BLE_EV_SUBSCRIBE, 0, 1);
+        fake_session = 1;
+        /* accepted: every field reaches on_provision once, with the session generation; no proxy object -> NULL */
+        T(!strcmp(dec(PV2 TOK ",\"api_url_v2\":\"https://api.muse.ai\",\"noise_host\":\"hatch.metaaivm.com\"}"), ""));
+        T(prov_calls == 1 && !strcmp(prov.ssid, "net") && !strcmp(prov.password, "pw-placeholder")
+          && !strcmp(prov.access, "acc-placeholder") && !strcmp(prov.refresh, "ref-placeholder")
+          && !strcmp(prov.api2, "https://api.muse.ai") && !strcmp(prov.noise, "hatch.metaaivm.com")
+          && !strcmp(prov.api, "") && prov.proxy_null && prov.gen == 77);
+        /* SYNC 093f5309: no "auth" -> UNKNOWN (the device works the kind out), no preferred_vm_id -> "", and never
+         * a device key on this build (CONFIG_HOMEHUB_DEVICE_KEY_AUTH off) */
+        T(prov.auth == WIFI_KNOWN_AUTH_UNKNOWN && !strcmp(prov.vm, "") && prov.key_null);
+        /* "auth" and "preferred_vm_id" reach on_provision; device-key fields are ignored, as upstream with the option off */
+        T(!strcmp(dec(PV2 TOK ",\"auth\":\"sae\",\"preferred_vm_id\":\"vm-abc123\",\"device_key\":\"AAAA\"}"), ""));
+        T(prov_calls == 2 && prov.auth == WIFI_KNOWN_AUTH_SAE && !strcmp(prov.vm, "vm-abc123") && prov.key_null);
+        /* a kind this firmware does not know still reaches on_provision (which answers wifi_failed), as UNSUPPORTED;
+         * a preferred_vm_id that is not a VM id is only a hint and is dropped */
+        T(!strcmp(dec(PV2 TOK ",\"auth\":\"wep\",\"preferred_vm_id\":\"has space\"}"), ""));
+        T(prov_calls == 3 && prov.auth == WIFI_KNOWN_AUTH_UNSUPPORTED && !strcmp(prov.vm, ""));
+        T(!strcmp(dec(PV2 TOK ",\"auth\":7}"), "") && prov_calls == 4 && prov.auth == WIFI_KNOWN_AUTH_UNSUPPORTED);
+        /* an open network: the password is a string that may be empty (was refused before this sync) */
+        T(!strcmp(dec("{\"action\":\"provision_v2\",\"ssid\":\"cafe\",\"password\":\"\",\"auth\":\"open\"," TOK "}"), ""));
+        T(prov_calls == 5 && !strcmp(prov.ssid, "cafe") && !strcmp(prov.password, "") && prov.auth == WIFI_KNOWN_AUTH_OPEN);
+        /* ... but a password that is not there at all is still refused */
+        T(!strcmp(dec("{\"action\":\"provision_v2\",\"ssid\":\"cafe\"," TOK "}"), "error_missing_credentials"));
+        /* #601: a status with a reason is sealed with it; one without carries none */
+        /* (the pairing stub seals nothing, so the send itself reports false; what is checked is what reaches the
+         * sealing call) */
+        (void)ble_server_send_pairing_status_reason("wifi_failed", "wrong_password", 77);
+        T(!strcmp(g_enc_status, "wifi_failed") && !strcmp(g_enc_reason, "wrong_password"));
+        (void)ble_server_send_pairing_status("wifi_connecting", 77);
+        T(!strcmp(g_enc_status, "wifi_connecting") && !strcmp(g_enc_reason, "(null)"));
+        g_enc_status[0] = 0;
+        T(!ble_server_send_pairing_status_reason("wifi_failed", "timeout", 0) && !g_enc_status[0]); /* generation 0: not sent */
+        /* token pair rules (upstream contract: device token type + non-empty refresh token) */
+        T(!strcmp(dec(PV2 "\"access_token\":\"a\",\"refresh_token\":\"r\",\"token_type\":\"user\"}"),
+                  "error_missing_credentials"));
+        T(!strcmp(dec(PV2 "\"access_token\":\"a\",\"refresh_token\":\"\",\"token_type\":\"device\"}"),
+                  "error_missing_credentials"));
+        T(!strcmp(dec(PV2 "\"access_token\":\"a\",\"token_type\":\"device\"}"), "error_missing_credentials"));
+        /* Home Link needs Wi-Fi (LINK_WIFI_REQUIRED): no token-only provisioning */
+        T(!strcmp(dec("{\"action\":\"provision_v2\"," TOK "}"), "error_missing_credentials"));
+        T(!strcmp(dec("{\"action\":\"provision_v2\",\"ssid\":\"\",\"password\":\"\"," TOK "}"),
+                  "error_missing_credentials"));
+        /* #505 host allowlist: exact strings only */
+        T(!strcmp(dec(PV2 TOK ",\"api_url_v2\":\"https://api.muse.ai.evil.example\"}"), "error_invalid_host"));
+        T(!strcmp(dec(PV2 TOK ",\"api_url\":\"http://api.muse.ai\"}"), "error_invalid_host"));
+        T(!strcmp(dec(PV2 TOK ",\"noise_host\":\"evil.example\"}"), "error_invalid_host"));
+        T(!strcmp(dec(PV2 TOK ",\"api_url_v2\":\"https://api.muse.ai/\"}"), "error_invalid_host"));
+        /* #437 proxy: this port has no proxy transport, so any proxy that is not \"off\" is refused; malformed too */
+        T(!strcmp(dec(PV2 TOK ",\"proxy\":{\"type\":\"http\",\"host\":\"10.0.0.1\",\"port\":8080}}"),
+                  "error_invalid_proxy"));
+        T(!strcmp(dec(PV2 TOK ",\"proxy\":42}"), "error_invalid_proxy"));
+        T(prov_calls == 5); /* none of the refused commands reached on_provision */
+        /* an action that is not a setup action stays unknown under the session */
+        T(!strcmp(dec("{\"action\":\"nope\"}"), "error_unknown_action"));
+        fake_session = 0;
+        ev(HL_BLE_EV_DISCONNECT, 0x13, 0);
+        ble_server_stop_advertising(false);
+        T(!ble_server_is_advertising());
+#undef PV2
+#undef TOK
+    }
     /* power_off -> plat_stop, restart works */
     T(ble_server_power_off() && stops == 1 && !ble_server_is_started());
     ble_server_start("MuseGadget-3025D9", &cb);

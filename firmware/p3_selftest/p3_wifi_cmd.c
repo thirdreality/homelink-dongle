@@ -62,7 +62,8 @@ static int hl_wifi_cmd(int argc, char **argv) {
         const char *pw = argc >= 4 ? argv[3] : "";
         printf("[p3] connect '%s' (pw %s)\r\n", argv[2], pw[0] ? "set" : "none");
         TickType_t t0 = xTaskGetTickCount();
-        bool ok = wifi_mgr_connect(argv[2], pw, 20000);
+        /* SYNC 093f5309: the kind of network is part of the join now */
+        bool ok = wifi_mgr_connect(argv[2], pw, pw[0] ? WIFI_KNOWN_AUTH_PSK : WIFI_KNOWN_AUTH_OPEN, 20000);
         unsigned ms = (unsigned)((xTaskGetTickCount() - t0) * portTICK_PERIOD_MS);
         int retry, backoff; bool keep, connecting;
         hl_wifi_mgr_debug(&retry, &backoff, &keep, &connecting);

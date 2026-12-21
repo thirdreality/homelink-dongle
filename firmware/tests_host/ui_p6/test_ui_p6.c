@@ -68,9 +68,16 @@ static bool trace_pressed(int64_t t_ms) {
 esp_err_t gpio_config(const gpio_config_t *c) { (void)c; return ESP_OK; }
 int gpio_get_level(int gpio) { (void)gpio; return trace_pressed(g_now_us / 1000) ? 0 : 1; }
 
-typedef struct { int ev; int64_t t_ms; } evrec_t;
+typedef struct { int ev; int64_t t_ms; int64_t after_us; } evrec_t;
 static evrec_t g_up_ev[64]; static int g_nup;
-static void up_rec(int ev) { if (g_nup < 64) { g_up_ev[g_nup].ev = ev; g_up_ev[g_nup].t_ms = g_now_us / 1000; g_nup++; } }
+/* SYNC 14aa2e13 (#453): also record button_pressed_after_us() at the moment the callback runs (that is when app.c
+ * reads it for the pairing confirm) and compare it with the port's value at the same event. */
+static void up_rec(int ev) {
+    if (g_nup < 64) {
+        g_up_ev[g_nup].ev = ev; g_up_ev[g_nup].t_ms = g_now_us / 1000;
+        g_up_ev[g_nup].after_us = button_pressed_after_us(); g_nup++;
+    }
+}
 static void cb_short(void) { up_rec(HL_BTN_SHORT); }
 static void cb_double(void) { up_rec(HL_BTN_DOUBLE); }
 static void cb_long(void) { up_rec(HL_BTN_LONG); }
@@ -92,23 +99,45 @@ static int run_port_buttons(const press_t *tr, int n, int64_t end_ms, int poll_m
     int k = 0;
     for (int64_t t = 0; t < end_ms; t += poll_ms) {
         hl_btn_event_t e = hl_button_step(&b, trace_pressed(t), t * 1000);
-        if (e != HL_BTN_NONE && k < 64) { out[k].ev = e; out[k].t_ms = t; k++; }
+        if (e != HL_BTN_NONE && k < 64) { out[k].ev = e; out[k].t_ms = t; out[k].after_us = b.pressed_after_us; k++; }
     }
     return k;
 }
+static int same_events(const evrec_t *up, int nu, const evrec_t *me, int nm) {
+    if (nu != nm) return 0;
+    for (int k = 0; k < nu; k++) {
+        if (me[k].ev != up[k].ev || me[k].t_ms != up[k].t_ms) return 0;
+        /* pressed_after is "the reported short press began after this" (button.c): both sides set it on the first
+         * click of a tap sequence only. A long press does not touch it, so at a LONG event it still holds whatever
+         * an earlier tap left - upstream's is a file static that survives from the previous trace of this test while
+         * the port's state struct is fresh per trace - and comparing it there would compare test history. */
+        if (up[k].ev != HL_BTN_LONG && me[k].after_us != up[k].after_us) return 0;
+    }
+    return 1;
+}
+
+/* SYNC 14aa2e13: upstream button.c now calls into muse_restart. muse_local_press_* are upstream's own inline
+ * "nothing prompts" versions (muse_local_press.h with ESP_PLATFORM and no CONFIG_MUSE_GADGET_BLE_AUDIO, our product
+ * configuration). The two bootguard calls below are what upstream muse_bootguard.c does without
+ * CONFIG_MUSE_BOOTGUARD (also our configuration): the SAFE entry window is never open, the watch does nothing. */
+bool muse_bootguard_entry_open(void) { return false; }
+void muse_bootguard_entry_watch(bool (*key_down)(void)) { (void)key_down; }
 
 static const char *state_name(int s) {
     static const char *n[] = {"BOOT", "SETUP_IDLE", "BLE_ADVERTISING", "BLE_CONNECTED", "PAIRING_CONFIRM_REQUIRED",
                               "WIFI_CONNECTING", "WIFI_CONNECTED", "AUTH_OK", "VM_SWITCHING", "VM_OK",
-                              "WS_CONNECTED", "WS_DISCONNECTED", "UNPAIRED", "ERROR"};
-    return (s >= 0 && s <= LED_STATE_ERROR) ? n[s] : "?";
+                              "WS_CONNECTED", "WS_DISCONNECTED", "UNPAIRED", "ERROR",
+                              /* SYNC 093f5309: device-key session states */
+                              "DEVICE_RELINK_NEEDED", "DEVICE_WAITING_UNLOCK", "DEVICE_REJECTED",
+                              "DEVICE_AUTH_UNAVAILABLE", "VM_PROOF_MISMATCH", "ATTESTATION_FAILED"};
+    return (s >= 0 && s <= LED_STATE_ATTESTATION_FAILED) ? n[s] : "?";
 }
 
 int main(void) {
     /* [A] LED */
     CHECK(led_status_init(), "upstream led_status_init");
     TaskFunction_t led_task = g_last_task;
-    for (int s = LED_STATE_BOOT; s <= LED_STATE_ERROR; s++) {
+    for (int s = LED_STATE_BOOT; s <= LED_STATE_ATTESTATION_FAILED; s++) {
         led_status_set_state((led_state_t)s);
         g_nrec = 0;
         run_task_until(led_task, 6000);
@@ -154,9 +183,8 @@ int main(void) {
         evrec_t me[64];
         int nu = run_upstream_buttons(sc[i].tr, sc[i].n, 10000);
         int nm = run_port_buttons(sc[i].tr, sc[i].n, 10000, 50, me);
-        int same = nu == nm;
-        for (int k = 0; same && k < nu; k++) same = me[k].ev == g_up_ev[k].ev && me[k].t_ms == g_up_ev[k].t_ms;
-        CHECK(same, "button %s: upstream %d events, port %d", sc[i].name, nu, nm);
+        int same = same_events(g_up_ev, nu, me, nm);
+        CHECK(same, "button %s: upstream %d events, port %d (type, time or pressed_after differ)", sc[i].name, nu, nm);
         CHECK(sc[i].exp_ev == HL_BTN_NONE ? nu == 0 : (nu >= 1 && g_up_ev[nu - 1].ev == sc[i].exp_ev),
               "button %s: expected event %d, upstream last %d (n=%d)", sc[i].name, sc[i].exp_ev,
               nu ? g_up_ev[nu - 1].ev : 0, nu);
@@ -172,13 +200,23 @@ int main(void) {
         evrec_t me[64];
         int nu = run_upstream_buttons(tr, n, t + 8000);
         int nm = run_port_buttons(tr, n, t + 8000, 50, me);
-        int same = nu == nm;
-        for (int k = 0; same && k < nu; k++) same = me[k].ev == g_up_ev[k].ev && me[k].t_ms == g_up_ev[k].t_ms;
+        int same = same_events(g_up_ev, nu, me, nm);
         if (!same) rnd_bad++;
         rnd_events += nu;
     }
     CHECK(rnd_bad == 0 && rnd_events > 1000, "button random traces: %d of 3000 differ (%d upstream events)", rnd_bad,
           rnd_events);
+    /* #453: the value app.c hands to link_pairing_confirm_active_session(). A short press that starts at 1000 ms after
+     * the button was last seen up at 950 ms (50 ms poll) must report 950 ms; a prompt armed at 975 ms would therefore
+     * NOT be confirmed by it (pressed_after < armed), one armed at 900 ms would. */
+    {
+        evrec_t me[64];
+        int nu = run_upstream_buttons(sc_short, 1, 10000);
+        int nm = run_port_buttons(sc_short, 1, 10000, 50, me);
+        CHECK(nu == 1 && nm == 1 && g_up_ev[0].after_us == 950000 && me[0].after_us == 950000,
+              "pressed_after_us for a short press at 1000 ms: upstream %lld, port %lld (want 950000)",
+              nu ? (long long)g_up_ev[0].after_us : -1LL, nm ? (long long)me[0].after_us : -1LL);
+    }
 
     /* [C] HomeLink 20 ms poll: same classification on the scripted cases */
     for (size_t i = 0; i < sizeof(sc) / sizeof(sc[0]); i++) {
@@ -193,44 +231,6 @@ int main(void) {
         int nm = run_port_buttons(sc_long, 1, 10000, 20, me);
         CHECK(nm == 1 && me[0].t_ms >= 6000 && me[0].t_ms < 6020 && me[0].t_ms < sc_long[0].up_ms,
               "20ms poll long press time %lld", nm ? (long long)me[0].t_ms : -1LL);
-    }
-
-    /* [D] HomeLink long-press gate (0.9.0-rc2): armed at 5 s, committed on release, dropped at 30 s */
-    {
-        struct { const char *name; press_t tr[2]; int n; int64_t end_ms; int exp[3]; int64_t at_ms[3]; int nexp; } g[] = {
-            {"hold 6 s", {{1000, 7000}}, 1, 12000, {HL_LONG_ARMED, HL_LONG_COMMIT}, {6000, 7000}, 2},
-            {"hold 29 s", {{1000, 30000}}, 1, 40000, {HL_LONG_ARMED, HL_LONG_COMMIT}, {6000, 30000}, 2},
-            {"hold 40 s (stuck line, then freed)", {{1000, 41000}}, 1, 50000, {HL_LONG_ARMED, HL_LONG_CANCEL}, {6000, 31000}, 2},
-            {"held for ever", {{1000, 600000}}, 1, 300000, {HL_LONG_ARMED, HL_LONG_CANCEL}, {6000, 31000}, 2},
-            {"hold 4.9 s", {{1000, 5900}}, 1, 12000, {0}, {0}, 0},
-            {"stuck 40 s, later a real 6 s hold", {{1000, 41000}, {50000, 56000}}, 2, 70000,
-             {HL_LONG_ARMED, HL_LONG_CANCEL, HL_LONG_ARMED}, {6000, 31000, 55000}, 3},
-        };
-        for (size_t i = 0; i < sizeof(g) / sizeof(g[0]); i++) {
-            g_trace = g[i].tr; g_ntrace = g[i].n;
-            hl_button_t b; memset(&b, 0, sizeof(b));
-            hl_long_gate_t lg; memset(&lg, 0, sizeof(lg));
-            int k = 0, ok = 1, armed_ms = 0, shorts = 0;
-            int got[8]; int64_t got_ms[8];
-            for (int64_t t = 0; t < g[i].end_ms; t += 20) {
-                bool pr = trace_pressed(t);
-                hl_btn_event_t e = hl_button_step(&b, pr, t * 1000);
-                if (e == HL_BTN_SHORT || e == HL_BTN_DOUBLE) shorts++;
-                hl_long_ev_t le = hl_long_gate_step(&lg, &b, e, pr, t * 1000);
-                if (le != HL_LONG_NONE && k < 8) { got[k] = le; got_ms[k] = t; k++; }
-                if (lg.armed) armed_ms += 20;
-            }
-            int want = g[i].nexp;
-            if (i == 5) want = 4; /* the second hold also commits at its release (56000) */
-            ok = k == want;
-            for (int j = 0; ok && j < g[i].nexp; j++) ok = got[j] == g[i].exp[j] && got_ms[j] >= g[i].at_ms[j] && got_ms[j] < g[i].at_ms[j] + 20;
-            if (ok && i == 5) ok = got[3] == HL_LONG_COMMIT && got_ms[3] >= 56000 && got_ms[3] < 56020;
-            CHECK(ok && shorts == 0, "long gate %s: %d events (want %d), first %d at %lld, shorts %d", g[i].name, k, want,
-                  k ? got[0] : 0, k ? (long long)got_ms[0] : -1LL, shorts);
-            if (i == 3) CHECK(armed_ms >= 24980 && armed_ms <= 25020, "long gate held for ever: armed %d ms (want 25000)", armed_ms);
-        }
-        hl_rgb_t pc = hl_long_armed_color(), un = hl_led_color_at(LED_STATE_UNPAIRED, 0);
-        CHECK(memcmp(&pc, &un, sizeof(pc)) == 0, "armed colour = unpaired purple");
     }
 
     printf("UI P6 HOST TEST: %d passed, %d failed\n", g_pass, g_fail);

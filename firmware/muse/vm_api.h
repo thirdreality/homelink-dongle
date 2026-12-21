@@ -17,10 +17,17 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #define VM_API_MAX_VMS 8
 #define VM_API_ERR_FAILED -1
 #define VM_API_ERR_AUTH   -2
+// A device-token mint or refresh refused with a 401: the token service says
+// the credential will never work again (revoked, replaced or already used).
+#define VM_API_ERR_REVOKED -3
+// A wake the API limited (429, or 503 with a Retry-After) or has nothing to wake for (404): vm_api_wake_vm() only.
+#define VM_API_ERR_LIMITED -4
+#define VM_API_ERR_NOT_FOUND -5
 #define VM_API_DEFAULT_BASE_URL "https://api.muse.ai"
 
 typedef struct {
@@ -34,7 +41,58 @@ typedef struct {
 typedef struct {
     char *access_token;
     char *refresh_token;
+    // The access token's lifetime in seconds, from the response's expires_in
+    // (0: absent or not a positive number).
+    int64_t expires_in_s;
+    // The response's Date header, unix seconds (0: none, not a strict
+    // IMF-fixdate, or before 2024): the server's clock, for a gadget whose
+    // own isn't set.
+    int64_t server_date_s;
 } vm_device_tokens_t;
+
+// An HTTP Date header in RFC 7231's IMF-fixdate form ("Sun, 06 Nov 1994
+// 08:49:37 GMT", the weekday matching the date), as unix seconds; 0 if it's
+// anything else.
+int64_t vm_api_parse_http_date(const char *s);
+
+// A Retry-After header's delta-seconds (capped at a day); 0 for none, an
+// HTTP-date or anything else.
+unsigned vm_api_parse_retry_after(const char *s);
+
+// A Retry-After header in either form, as seconds from now (capped at a day):
+// delta-seconds, or an HTTP-date counted from the response's own Date
+// (date_s), else from now_s (0: this clock isn't set). -1 for none, anything
+// else, or an HTTP-date with no clock to count from; 0 for a time passed.
+long vm_api_retry_after_s(const char *s, int64_t date_s, int64_t now_s);
+
+// A wait of ms plus a random part of its half, so devices that failed
+// together don't retry in the same instant. Never shorter than ms.
+uint32_t vm_api_jittered_ms(uint32_t ms);
+
+// Bounds the vm_api calls the calling task makes until vm_api_budget_end(),
+// for an answer someone is waiting on (device.list_vms): no request starts,
+// and no retry waits, past ms from now; the call fails then, never as an auth
+// failure. A request already started keeps its own timeout (a refresh cut
+// short could lose the tokens issued in its place), and ESP-IDF applies that
+// to each read and write, so it doesn't bound a call in time: not for a
+// watched task. One budget at a time (its callers hold the operation gate);
+// other tasks' calls are unaffected.
+void vm_api_budget_begin(uint32_t ms);
+void vm_api_budget_end(void);
+
+// When the API last answered, with any HTTP status (esp_timer time; 0: not
+// since boot). Over HTTPS, so over a connection whose certificate checked out:
+// the network the device is on reaches Muse.
+int64_t vm_api_last_answer_us(void);
+// Called as each such answer comes in, on the task that asked (set once, at
+// boot).
+void vm_api_on_answer(void (*hook)(void));
+// Called with the Date of each such answer (unix seconds), as it comes in, on
+// the task that asked (set once, at boot): the server's clock. The daily-wake
+// profile's (CONFIG_HOMEHUB_DAILY_WAKE) only.
+void vm_api_on_date(void (*hook)(int64_t date_s));
+// When a request to the API last went out (esp_timer time; 0: none since boot).
+int64_t vm_api_last_request_us(void);
 
 typedef enum {
     VM_TOKEN_REFRESH_NONE = 0,
@@ -55,14 +113,28 @@ void vm_api_set_sdk_token(const char *sdk_token);
 // Caller must vm_list_free() the array entries when done.
 int vm_api_fetch_vms(const char *access_token, vm_info_t *out, int max);
 
+// Ask the API to start a suspended VM (POST /vm/wake), as the Muse app does
+// before it connects. One attempt: the session reconnects either way, and the
+// next connect the edge can't route sends another. Returns 0 (200 also answers
+// for a VM already up), VM_API_ERR_AUTH on 401/403, VM_API_ERR_LIMITED on 429
+// or on a 503 with a Retry-After (*retry_after_s: its Retry-After in seconds,
+// vm_api_retry_after_s(), -1 for none), VM_API_ERR_NOT_FOUND on 404, or
+// VM_API_ERR_FAILED. A redirect is followed only on a 307 or 308, within the
+// origin. None of these says anything about the device token: only fetch_vms
+// decides that.
+int vm_api_wake_vm(const char *access_token, const char *vm_id, long *retry_after_s);
+
 // Exchange a user/session token for a short-lived device token pair.
-// Returns 0 on success, VM_API_ERR_AUTH on 401/403, or VM_API_ERR_FAILED.
+// Returns 0 on success, VM_API_ERR_REVOKED on 401, VM_API_ERR_AUTH on 403, or
+// VM_API_ERR_FAILED.
 int vm_api_mint_device_token(const char *access_token, const char *device_id,
                              vm_device_tokens_t *out);
 
 // Refresh an existing device token pair. Tries access_token first, then
 // refresh_token with the service-specific prefix when the access token is
-// rejected. Returns 0 on success and sets *method when non-NULL.
+// rejected. Returns 0 on success and sets *method when non-NULL; otherwise
+// VM_API_ERR_REVOKED when the last leg tried got a 401, VM_API_ERR_AUTH on a
+// 403, or VM_API_ERR_FAILED.
 //
 // Pass access_token = NULL to SKIP the access-token leg and go straight to the
 // refresh token. Callers that just had the access token refused should do

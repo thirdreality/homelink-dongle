@@ -26,10 +26,13 @@ the stored token and the pairing. A dongle that was set up before with another t
 after storing yours, then add it in the Muse app again. On the serial shell (2000000 baud) the same is
 `hl_token status | set mgst_... | clear`.
 
-Two things to know about this image:
-- It is built from a newer source baseline (sync4) than the sources in `firmware/` (0.9.0-rc2), which do not have the
-  `hl_token` command yet. The sources here will be moved to that baseline.
-- The token step was tested on the host and against a simulated dongle, not yet on a board.
+About this image:
+- It was built from the sources in `firmware/` (version `homelink616-0.9.0-rc1-sync4`) in our build container. A build
+  from this repository has the same version and size; it is not byte-identical, because the image embeds the build
+  date and source paths.
+- Run on a B1 board on 2026-12-21, through this page: update from the previous firmware, store a token, unplug and
+  plug in again (token still there), pairing in the Muse app. Not yet run on a board: removing the token, the long
+  press reset with a token stored, and a later firmware update over a stored token.
 
 ## Before you build: your own Muse SDK token
 
@@ -56,6 +59,8 @@ placeholder is still there, and with `HL_REQUIRE_TOKEN=1` it also stops when the
 - An image built without a token boots, but cannot be set up with Muse. It is what CI builds, and it is enough for
   `verify.sh`.
 - To change the token, edit the file and build again. A board that was already set up has to be set up again.
+- A token stored on the dongle with `hl_token set` (or the flashing page) is used instead of the one in the build.
+  `make ... HL_NO_TOKEN=1` builds without a token even when the header exists.
 
 ## Build
 
@@ -82,7 +87,7 @@ If you are an AI agent, read `AGENTS.md` first.
 |---|---|---|
 | Toolchain | T-Head Xuantie-900 GCC 10.2.0, V2.6.1 | T-Head download server, checked by SHA-256 |
 | Bouffalo SDK | v2.3.37 + 4 commits, unmodified | github.com/bouffalolab/bouffalo_sdk |
-| Muse gadget SDK | commit 4268880 | github.com/facebookincubator/muse-gadget-sdk |
+| Muse gadget SDK | commit 093f530 | github.com/facebookincubator/muse-gadget-sdk |
 
 ## Layout
 
@@ -90,10 +95,11 @@ If you are an AI agent, read `AGENTS.md` first.
 |---|---|
 | `firmware/homelink616/` | Board definition (pin map, LED, key) |
 | `firmware/port/` | Our adaptation layer: ESP-IDF stand-ins on the Bouffalo SDK, Wi-Fi, BLE, TLS, tunnel, UI |
-| `firmware/muse/` | Files taken from the Muse gadget SDK, plus the two patches we carry |
-| `firmware/third_party/noise_core/` | Vendored from the Muse gadget SDK, unmodified |
+| `firmware/muse/` | Files taken from the Muse gadget SDK, plus the patches we carry (`patches/`) |
+| `firmware/third_party/` | `noise_core` and `muse_components`, vendored from the Muse gadget SDK |
 | `firmware/tests_host/` | Host tests: our port and the upstream files on fakes, real lwIP, real mbedTLS |
-| `tools/` | Helper used by the host tests (phone side of BLE pairing) |
+| `tools/` | Helper used by the host tests (phone side of BLE pairing), token check used by `build.sh` and CI |
+| `webflash/` | Browser flashing page and the image it offers |
 | `expected/` | Reference image size, version and boot log lines |
 | `docs/` | `PORTING.md` (new board, new peripheral, resource limits), `FLASHING.md` |
 
@@ -105,7 +111,10 @@ console. Pin map: `firmware/homelink616/board_homelink.h`.
 ## Status
 
 - Builds from a clean checkout; host tests pass.
-- Version 0.9.0-rc2 has not been run on a board yet. The previous candidate, 0.9.0-rc1, has.
+- Version 0.9.0-rc1-sync4 (Muse SDK 093f530) runs on a B1 board: flashing from the browser page, storing a token and
+  pairing in the Muse app were done on 2026-12-21. Other functions of this version have not been re-tested on a board.
+- Some source comments mention `SYNC_NOTES*.md` and `sync_tools/`. Those are our internal working notes of the
+  upstream sync and are not part of this repository.
 - No over-the-air update; boards are updated over serial (see `docs/FLASHING.md`).
 
 ## License

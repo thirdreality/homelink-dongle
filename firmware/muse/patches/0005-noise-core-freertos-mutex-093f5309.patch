@@ -1,0 +1,78 @@
+HomeLink-616 patch 0005 (upstream 093f5309): FreeRTOS mutex instead of std::mutex when NOISE_CORE_FREERTOS_MUTEX is defined.
+Why: on this bare-metal newlib toolchain libstdc++'s std::mutex resolves to weak null pthread_mutex_* and does not lock.
+Hosts (no NOISE_CORE_FREERTOS_MUTEX) keep std::mutex. Local edit that predates the upstream syncs, redone on the 093f5309 text.
+
+--- a/esp32/components/noise_core/src/MbedtlsCryptoBackend.cpp
++++ b/esp32/components/noise_core/src/MbedtlsCryptoBackend.cpp
+@@ -36,7 +36,44 @@
+ #include <algorithm>
+ #include <array>
+ #include <cstdint>
++
++// HomeLink-616 port: libstdc++'s std::mutex on this bare-metal newlib toolchain resolves to weak
++// pthread_mutex_* references; with FreeRTOS POSIX disabled those are null and the lock silently does
++// nothing. Use a FreeRTOS mutex on target; keep std::mutex on hosts (official host tests).
++#if defined(NOISE_CORE_FREERTOS_MUTEX)
++#include "FreeRTOS.h"
++#include "semphr.h"
++namespace musegadgets::noise::core {
++namespace {
++class NoiseMutex {
++ public:
++  NoiseMutex() noexcept : handle_(xSemaphoreCreateMutexStatic(&storage_)) {}
++  NoiseMutex(const NoiseMutex&) = delete;
++  NoiseMutex& operator=(const NoiseMutex&) = delete;
++  void lock() noexcept { xSemaphoreTake(handle_, portMAX_DELAY); }
++  void unlock() noexcept { xSemaphoreGive(handle_); }
++ private:
++  StaticSemaphore_t storage_{};
++  SemaphoreHandle_t handle_;
++};
++class NoiseLockGuard {
++ public:
++  explicit NoiseLockGuard(NoiseMutex& m) noexcept : m_(m) { m_.lock(); }
++  ~NoiseLockGuard() noexcept { m_.unlock(); }
++  NoiseLockGuard(const NoiseLockGuard&) = delete;
++  NoiseLockGuard& operator=(const NoiseLockGuard&) = delete;
++ private:
++  NoiseMutex& m_;
++};
++} // namespace
++} // namespace musegadgets::noise::core
++#define NOISE_MUTEX_T NoiseMutex
++#define NOISE_LOCK_T NoiseLockGuard
++#else
+ #include <mutex>
++#define NOISE_MUTEX_T std::mutex
++#define NOISE_LOCK_T std::lock_guard<std::mutex>
++#endif
+ #include <string_view>
+ 
+ namespace musegadgets::noise::core {
+@@ -101,7 +138,7 @@
+       return OkStatus();
+     }
+ 
+-    std::lock_guard<std::mutex> lock(mutex_);
++    NOISE_LOCK_T lock(mutex_);
+     Status status = EnsureSeededLocked();
+     if (!status.ok()) {
+       return status;
+@@ -134,7 +171,7 @@
+       return 0;
+     }
+ 
+-    std::lock_guard<std::mutex> lock(mutex_);
++    NOISE_LOCK_T lock(mutex_);
+     if (!EnsureSeededLocked().ok()) {
+       return MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED;
+     }
+@@ -172,7 +209,7 @@
+ 
+   mbedtls_entropy_context entropy_{};
+   mbedtls_ctr_drbg_context ctrDrbg_{};
+-  std::mutex mutex_;
++  NOISE_MUTEX_T mutex_;
+   bool seeded_{false};
+ };
+ 

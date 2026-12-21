@@ -28,6 +28,7 @@ typedef enum {
     HTTP_EVENT_ON_FINISH = 5,
     HTTP_EVENT_DISCONNECTED = 6,
     HTTP_EVENT_REDIRECT = 7,
+    HTTP_EVENT_ON_STATUS_CODE = 8, /* SYNC 093f5309: raised once the status line is read (vm_api.c) */
 } esp_http_client_event_id_t;
 
 typedef struct hl_http_client *esp_http_client_handle_t;
@@ -54,6 +55,7 @@ typedef struct {
     void *user_data;
     esp_err_t (*crt_bundle_attach)(void *conf);
     bool disable_auto_redirect;
+    int max_redirection_count; /* SYNC 093f5309: limit for redirects followed inside perform(); 0 = default 3 */
 } esp_http_client_config_t;
 
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *config);

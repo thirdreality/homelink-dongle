@@ -1,0 +1,17 @@
+HomeLink-616 patch 0004 (upstream 093f5309): DIAGNOSTIC_LOG_CAPACITY_BYTES overridable from the build.
+Why: builds without PSRAM pass -DDIAGNOSTIC_LOG_CAPACITY_BYTES=4096; the PSRAM product build keeps upstream's 16 KB.
+Local edit that predates the upstream syncs, redone on the 093f5309 text.
+
+--- a/esp32/main/diagnostic_log.h
++++ b/esp32/main/diagnostic_log.h
+@@ -24,7 +24,10 @@
+ extern "C" {
+ #endif
+ 
++/* HomeLink-616 port: overridable; BL616CL has no PSRAM (build passes -DDIAGNOSTIC_LOG_CAPACITY_BYTES=4096). */
++#ifndef DIAGNOSTIC_LOG_CAPACITY_BYTES
+ #define DIAGNOSTIC_LOG_CAPACITY_BYTES (16 * 1024)
++#endif
+ 
+ typedef struct {
+     char *data;

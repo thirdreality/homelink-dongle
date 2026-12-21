@@ -88,6 +88,16 @@ void *heap_caps_calloc(size_t n, size_t size, uint32_t caps) {
 
 void heap_caps_free(void *ptr) { free(ptr); }
 
+/* SYNC 093f5309 (log_tee.c, noise_control.cpp): ESP-IDF heap_caps_malloc_prefer - each caps set in turn. */
+void *heap_caps_malloc_prefer(size_t size, size_t num, ...) {
+    va_list ap;
+    va_start(ap, num);
+    void *p = NULL;
+    while (num-- && !p) p = heap_caps_malloc(size, va_arg(ap, uint32_t));
+    va_end(ap);
+    return p;
+}
+
 /* newlib memalign -> SDK kmemalign (TLSF); the result is released with plain free(), as upstream does. */
 void *memalign(size_t align, size_t size);
 void *heap_caps_aligned_alloc(size_t alignment, size_t size, uint32_t caps) {
@@ -111,7 +121,7 @@ void *heap_caps_aligned_calloc(size_t alignment, size_t n, size_t size, uint32_t
 #define HL_FW_VERSION_STR "homelink616-p6.3"
 #endif
 const esp_app_desc_t *esp_app_get_description(void) {
-    static const esp_app_desc_t d = { HL_FW_VERSION_STR, "homelink616" };
+    static const esp_app_desc_t d = { HL_FW_VERSION_STR, "homelink616", "bouffalo_sdk" };
     return &d;
 }
 

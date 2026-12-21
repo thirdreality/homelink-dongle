@@ -56,6 +56,11 @@ r = ask("ENC " + json.dumps(m.seal({"action": "wifi_scan"})))
 chk("second phone record (counter 1)", r == 'OK {"action":"wifi_scan"}', r)
 r = ask("JSONOUT " + json.dumps({"type": "wifi_scan_result", "networks": []}))
 chk("device json record (counter 2)", m.open(json.loads(r[3:])).get("type") == "wifi_scan_result")
+# SYNC 093f5309 (#601): a status with a reason, as the phone reads it
+r = ask("STATUS wifi_failed wrong_password")
+st = m.open(json.loads(r[3:])) if r.startswith("OK ") else {}
+chk("wifi_failed carries its reason (counter 3)", st == {"type": "status", "status": "wifi_failed",
+                                                       "reason": "wrong_password"}, str(st))
 replay = m.seal({"action": "wifi_scan"}, counter=0)
 chk("replayed counter rejected", ask("ENC " + json.dumps(replay)) == "ERR error_pairing_decrypt")
 p.stdin.close()

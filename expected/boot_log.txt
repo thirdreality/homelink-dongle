@@ -5,5 +5,9 @@
 [HL] board HomeLink616_B1_v13: LED R=GPIO9 G=GPIO8 B=GPIO6 (PWM0 CH1/CH0/CH2), key=GPIO36
 
 # 2. Printed by the shell command `hl_cloud status`. The date and time are those of the build.
-#    New in 0.9.0-rc2 and derived from the source; not yet captured from a board.
-[fw] version=homelink616-0.9.0-rc2 built=<date> <time>
+#    The flashing page read this version from a board on 2026-12-21.
+[fw] version=homelink616-0.9.0-rc1-sync4 built=<date> <time>
+
+# 3. Printed by the shell command `hl_token status` (source is device, build or none; the token is never printed).
+#    Format derived from the source; the page parsed it on a board, the line itself was not captured.
+@sdk_token status source=<device|build|none> token=<fingerprint or none> paired_with_another=<0|1>

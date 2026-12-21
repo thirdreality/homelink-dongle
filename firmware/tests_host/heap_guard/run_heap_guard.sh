@@ -4,7 +4,7 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$(cd "$HERE/../.." && pwd)"
 SDK_TLSF="${HL_SDK:-$APP/../_deps/bouffalo_sdk}/components/mm/tlsf"
-OUT="$(mktemp -d "${TMPDIR:-/tmp}/hl-heapguard-XXXXXX")"
+OUT="$(mktemp -d "${TMPDIR:-/tmp}/hl-heapguard-XXXXXX")"  # left behind on purpose (no delete commands)
 # SL_LOG2 must match the firmware (generated/autoconfig.h CONFIG_MM_TLSF_SL_INDEX_COUNT_LOG2).
 SL=$(grep -h "define CONFIG_MM_TLSF_SL_INDEX_COUNT_LOG2" "$APP"/build*/generated/autoconfig.h 2>/dev/null | awk '{print $3}' | sort -u)
 [ -z "$SL" ] && SL=5
@@ -21,5 +21,4 @@ res=$(grep -E "^RESULT" "$OUT/run.log")
 n_pass=$(grep -c "^PASS" "$OUT/run.log")
 # guard against "0 tests = pass"
 if [ $rc -eq 0 ] && [ "$n_pass" -ge 35 ]; then echo "HEAP GUARD HOST TEST: $n_pass/$n_pass -> ALL PASS"; s=0; else echo "HEAP GUARD HOST TEST: FAIL ($res)"; s=1; fi
-python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$OUT"
 exit $s

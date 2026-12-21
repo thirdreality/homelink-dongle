@@ -115,6 +115,20 @@ int hl_wifi_plat_disconnect(void) { return wifi_mgmr_sta_disconnect(); }
 
 bool hl_wifi_plat_get_channel(uint8_t *channel) { return wifi_mgmr_sta_channel_get(channel) == 0; }
 
+/* SYNC 14aa2e13 (#469). wifi_mgmr_sta_get_bssid / _rssi_get / _channel_get are the SDK's own getters
+ * (wl80211/wifi_mgmr.c); rssi_get goes through wl80211_cntrl(), so this is called from tasks only, never from the
+ * event filter above. Not run on a board. */
+bool hl_wifi_plat_get_ap(uint8_t bssid[6], int8_t *rssi, uint8_t *channel) {
+    int r = 0;
+    if (wifi_mgmr_sta_get_bssid(bssid) != 0) return false;
+    if (wifi_mgmr_sta_rssi_get(&r) != 0) return false;
+    if (wifi_mgmr_sta_channel_get(channel) != 0) return false;
+    if (r > 0) r = 0;
+    if (r < -127) r = -127;
+    *rssi = (int8_t)r;
+    return true;
+}
+
 bool hl_wifi_plat_get_mac(uint8_t mac[6]) { return wifi_mgmr_sta_mac_get(mac) == 0; }
 
 void *hl_wifi_plat_netif(void) { return wifi_mgmr_sta_state_get() ? (void *)netif_default : NULL; }

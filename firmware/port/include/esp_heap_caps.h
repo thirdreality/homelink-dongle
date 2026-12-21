@@ -19,6 +19,8 @@ extern "C" {
 void *heap_caps_malloc(size_t size, uint32_t caps);
 void *heap_caps_calloc(size_t n, size_t size, uint32_t caps);
 void heap_caps_free(void *ptr);
+/* SYNC 093f5309: tries each of the num caps in order (ESP-IDF heap_caps_malloc_prefer). */
+void *heap_caps_malloc_prefer(size_t size, size_t num, ...);
 size_t heap_caps_get_free_size(uint32_t caps);
 size_t heap_caps_get_minimum_free_size(uint32_t caps);
 size_t heap_caps_get_largest_free_block(uint32_t caps);

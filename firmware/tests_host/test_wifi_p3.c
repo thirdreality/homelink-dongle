@@ -210,6 +210,18 @@ int hl_wifi_plat_disconnect(void) {
     return 0;
 }
 bool hl_wifi_plat_get_channel(uint8_t *ch) { *ch = 6; return true; }
+/* SYNC 14aa2e13 (#469): the associated AP. Off by default so the older tests keep the cache they scripted. */
+static bool s_ap_info;
+static hl_wifi_ap_t s_ap_now;
+static int s_get_ap_in_event_ctx;
+bool hl_wifi_plat_get_ap(uint8_t bssid[6], int8_t *rssi, uint8_t *channel) {
+    if (s_in_event_ctx) s_get_ap_in_event_ctx++;
+    if (!s_ap_info) return false;
+    memcpy(bssid, s_ap_now.bssid, 6);
+    *rssi = s_ap_now.rssi;
+    *channel = s_ap_now.channel;
+    return true;
+}
 bool hl_wifi_plat_get_mac(uint8_t mac[6]) { memset(mac, 0x11, 6); return true; }
 void *hl_wifi_plat_netif(void) { return NULL; }
 
@@ -283,7 +295,7 @@ static void t_cache_merge(void) {
 static void t_connect_cached_bssid_and_hint(void) {
     /* Home was scanned with bssid ...:01 on ch1 -> connect pins that BSSID + channel */
     s_n_outcomes = s_connect_calls = 0; outcomes(1, 1);
-    CHECK(wifi_mgr_connect("Home", "pw-home", 10000));
+    CHECK(wifi_mgr_connect("Home", "pw-home", WIFI_KNOWN_AUTH_PSK, 10000));
     CHECK(s_last_bssid_set && s_last_bssid[5] == 1 && s_last_req.channel == 1);
     CHECK(!strcmp(s_last_pw, "pw-home"));
     CHECK(wifi_mgr_is_connected());
@@ -301,7 +313,7 @@ static void t_connect_cached_bssid_and_hint(void) {
     CHECK(wifi_mgr_seed_channel_hint("Hidden", 149) && wifi_mgr_seed_channel_hint("Hidden", 36));
     CHECK(wifi_mgr_seed_channel_hint("Hidden", 6));
     s_n_outcomes = s_connect_calls = 0; outcomes(1, 1);
-    CHECK(wifi_mgr_connect("Hidden", "pw2", 10000));
+    CHECK(wifi_mgr_connect("Hidden", "pw2", WIFI_KNOWN_AUTH_PSK, 10000));
     CHECK(!s_last_bssid_set && s_last_req.channel == 6);
     s_associated = true;
     wifi_mgr_disconnect();
@@ -312,7 +324,7 @@ static void t_initial_retry_then_fail(void) {
     s_n_outcomes = s_connect_calls = 0; outcomes(4, 0, 0, 0, 0);
     char j[33] = {0};
     CHECK(!wifi_mgr_joining(j, sizeof j));
-    CHECK(!wifi_mgr_connect("Nope", "x", 20000));
+    CHECK(!wifi_mgr_connect("Nope", "x", WIFI_KNOWN_AUTH_PSK, 20000));
     CHECK(s_connect_calls == 4);                       /* 1 + MAX_INITIAL_RETRY(3) */
     int retry, backoff; bool keep, connecting;
     hl_wifi_mgr_debug(&retry, &backoff, &keep, &connecting);
@@ -323,7 +335,7 @@ static void t_initial_retry_then_fail(void) {
 
     /* succeeds on the 3rd attempt */
     s_n_outcomes = s_connect_calls = 0; outcomes(3, 0, 0, 1);
-    CHECK(wifi_mgr_connect("Flaky", "x", 20000) && s_connect_calls == 3);
+    CHECK(wifi_mgr_connect("Flaky", "x", WIFI_KNOWN_AUTH_PSK, 20000) && s_connect_calls == 3);
     s_associated = true;
     wifi_mgr_disconnect();
     advance(50);
@@ -331,7 +343,7 @@ static void t_initial_retry_then_fail(void) {
     /* timeout shorter than the join -> false, and join is torn down */
     s_n_outcomes = s_connect_calls = 0; outcomes(1, 1);
     int d0 = s_disconnect_calls;
-    CHECK(!wifi_mgr_connect("Slow", "x", 400));       /* GOT_IP would arrive at 800 ms */
+    CHECK(!wifi_mgr_connect("Slow", "x", WIFI_KNOWN_AUTH_PSK, 400));       /* GOT_IP would arrive at 800 ms */
     CHECK(s_disconnect_calls > d0);
     advance(2000);
     CHECK(!wifi_mgr_is_connected());                   /* the late GOT_IP was cancelled */
@@ -342,7 +354,7 @@ static void t_post_association_backoff(void) {
     outcomes(1, 1);                                    /* connect OK */
     outcomes(6, 0, 0, 0, 0, 0, 0);                     /* 6 failed reconnects */
     outcomes(1, 1);                                    /* then recovers */
-    CHECK(wifi_mgr_connect("Home", "pw-home", 10000));
+    CHECK(wifi_mgr_connect("Home", "pw-home", WIFI_KNOWN_AUTH_PSK, 10000));
     s_associated = true;
     /* AP goes away */
     TickType_t t_drop = s_now;
@@ -398,11 +410,11 @@ static void t_scan_connect_arbitration(void) {
     /* rule 2: connect waits for the scan mutex up to its timeout, then fails without touching the radio */
     int cc0 = s_connect_calls;
     TickType_t t0 = s_now;
-    CHECK(!wifi_mgr_connect("Home", "pw", 1000));
+    CHECK(!wifi_mgr_connect("Home", "pw", WIFI_KNOWN_AUTH_PSK, 1000));
     CHECK(s_connect_calls == cc0 && s_now - t0 >= 1000);
     hl_test_hold_scan_mutex(false);
     /* rule 3: once the scan finishes, the connect proceeds */
-    CHECK(wifi_mgr_connect("Home", "pw", 10000) && s_connect_calls == cc0 + 1);
+    CHECK(wifi_mgr_connect("Home", "pw", WIFI_KNOWN_AUTH_PSK, 10000) && s_connect_calls == cc0 + 1);
     s_associated = true;
 
     /* rule 4: scan refused while a reconnect join is in flight (BL scan list is unlocked) */
@@ -446,7 +458,7 @@ static void t_worker_races(void) {
     /* A: connect() times out while a retry is queued -> the worker must drop it (no join after failure) */
     s_n_outcomes = s_connect_calls = 0; outcomes(2, 0, 1);
     int d0 = s_disconnect_calls;
-    CHECK(!wifi_mgr_connect("Race", "x", 505));        /* 1st join fails at +500; retry queued; give up at 505 */
+    CHECK(!wifi_mgr_connect("Race", "x", WIFI_KNOWN_AUTH_PSK, 505));        /* 1st join fails at +500; retry queued; give up at 505 */
     CHECK(s_disconnect_calls > d0);
     advance(3000);
     CHECK(s_connect_calls == 1);                        /* queued retry was dropped */
@@ -454,7 +466,7 @@ static void t_worker_races(void) {
 
     /* B: wifi_mgr_disconnect() while a reconnect is queued -> worker must drop it */
     s_n_outcomes = s_connect_calls = 0; outcomes(1, 1); outcomes(1, 1);
-    CHECK(wifi_mgr_connect("Home", "pw-home", 10000));
+    CHECK(wifi_mgr_connect("Home", "pw-home", WIFI_KNOWN_AUTH_PSK, 10000));
     s_associated = true;
     s_cb(HL_WIFI_EV_DISCONNECTED, 4);                  /* drop -> reconnect timer 1 s */
     s_associated = false;
@@ -466,6 +478,93 @@ static void t_worker_races(void) {
 
     CHECK(s_connect_in_event_ctx == 0);                 /* no join was ever started from event/timer context */
     s_worker_lag = 0;
+}
+
+/* SYNC 14aa2e13 (#469): the AP joined is cached (upstream cache_connected_ap), wifi_mgr_has_cached_ap() applies
+ * the RSSI floor, the next connect pins that AP, and a miss drops the cache. */
+/* SYNC 093f5309 (#657): + the kind of network; declared in the verbatim wifi_mgr.h now */
+void hl_wifi_mgr_note_ip_up(void);
+static void t_cached_ap(void) {
+    /* forget what the earlier tests cached: a failed pinned join drops the cache */
+    s_nair = 0;
+    s_air[s_nair++] = ap("Tmp", -30, 1, 3, 1);
+    CHECK(wifi_mgr_scan_and_cache() == 1);
+    s_n_outcomes = s_connect_calls = 0; outcomes(4, 0, 0, 0, 0);
+    CHECK(!wifi_mgr_connect("Tmp", "x", WIFI_KNOWN_AUTH_PSK, 20000));
+    CHECK(!wifi_mgr_has_cached_ap("Tmp", WIFI_KNOWN_AUTH_PSK, -100));
+    CHECK(!wifi_mgr_has_cached_ap("Den", WIFI_KNOWN_AUTH_PSK, -100) && !wifi_mgr_has_cached_ap("", WIFI_KNOWN_AUTH_PSK, -100) && !wifi_mgr_has_cached_ap(NULL, WIFI_KNOWN_AUTH_PSK, -100));
+
+    /* join with no scan: nothing pinned; the AP associated with is cached at GOT_IP */
+    s_ap_info = true;
+    s_ap_now = ap("Den", -60, 11, 3, 0x21);
+    s_n_outcomes = s_connect_calls = 0; outcomes(1, 1);
+    CHECK(wifi_mgr_connect("Den", "pw-den", WIFI_KNOWN_AUTH_PSK, 10000));
+    CHECK(!s_last_bssid_set);
+    CHECK(wifi_mgr_has_cached_ap("Den", WIFI_KNOWN_AUTH_PSK, -75));         /* -60 >= -75 */
+    CHECK(wifi_mgr_has_cached_ap("Den", WIFI_KNOWN_AUTH_PSK, -60));
+    CHECK(!wifi_mgr_has_cached_ap("Den", WIFI_KNOWN_AUTH_PSK, -59));        /* below the caller's floor */
+    CHECK(!wifi_mgr_has_cached_ap("Other", WIFI_KNOWN_AUTH_PSK, -100));
+    s_associated = true;
+    wifi_mgr_disconnect();
+    advance(50);
+    CHECK(wifi_mgr_has_cached_ap("Den", WIFI_KNOWN_AUTH_PSK, -75));         /* a disconnect keeps the cache */
+
+    /* the rejoin goes straight to that AP */
+    s_n_outcomes = s_connect_calls = 0; outcomes(1, 1);
+    CHECK(wifi_mgr_connect("Den", "pw-den", WIFI_KNOWN_AUTH_PSK, 10000));
+    CHECK(s_last_bssid_set && s_last_bssid[5] == 0x21 && s_last_req.channel == 11);
+
+    /* roamed while connected (post-association reconnect): the app's IP-up poll re-caches the new AP */
+    s_ap_now = ap("Den", -80, 1, 3, 0x22);
+    hl_wifi_mgr_note_ip_up();
+    CHECK(wifi_mgr_has_cached_ap("Den", WIFI_KNOWN_AUTH_PSK, -80) && !wifi_mgr_has_cached_ap("Den", WIFI_KNOWN_AUTH_PSK, -75));
+    s_associated = true;
+    wifi_mgr_disconnect();
+    advance(50);
+    hl_wifi_mgr_note_ip_up();                           /* not connected: no-op */
+    CHECK(wifi_mgr_has_cached_ap("Den", WIFI_KNOWN_AUTH_PSK, -80));
+
+    /* a pinned join that fails drops the cache (the caller then scans) */
+    s_n_outcomes = s_connect_calls = 0; outcomes(4, 0, 0, 0, 0);
+    CHECK(!wifi_mgr_connect("Den", "pw-den", WIFI_KNOWN_AUTH_PSK, 20000));
+    CHECK(s_last_bssid_set && s_last_bssid[5] == 0x22);
+    CHECK(!wifi_mgr_has_cached_ap("Den", WIFI_KNOWN_AUTH_PSK, -100));
+    CHECK(s_get_ap_in_event_ctx == 0);                  /* the driver is never queried from event context */
+    s_ap_info = false;
+}
+
+/* SYNC 093f5309 (#657 kinds, #601 failure reasons): port/hl_wifi_mgr.c against the contract in the verbatim
+ * wifi_mgr.h. What this port does NOT tell apart ("not_found" / "wrong_password") is checked as "" here. */
+static void t_sync3_kinds_and_reasons(void) {
+    CHECK(wifi_mgr_joins(WIFI_KNOWN_AUTH_OPEN) && wifi_mgr_joins(WIFI_KNOWN_AUTH_PSK) && wifi_mgr_joins(WIFI_KNOWN_AUTH_SAE));
+    CHECK(!wifi_mgr_joins(WIFI_KNOWN_AUTH_OWE) && !wifi_mgr_joins(WIFI_KNOWN_AUTH_UNKNOWN)
+          && !wifi_mgr_joins(WIFI_KNOWN_AUTH_UNSUPPORTED));
+    CHECK(!wifi_mgr_authmode_asks_password(0) && wifi_mgr_authmode_asks_password(3));
+    /* refused at once, the radio never asked: unknown kind, a kind this build can't join, password not fitting */
+    s_n_outcomes = s_connect_calls = 0;
+    CHECK(!wifi_mgr_connect("Home", "pw-home", WIFI_KNOWN_AUTH_UNKNOWN, 10000) && s_connect_calls == 0);
+    CHECK(!strcmp(wifi_mgr_last_join_failure(), "unsupported_security"));
+    CHECK(!wifi_mgr_connect("Home", "", WIFI_KNOWN_AUTH_OWE, 10000) && s_connect_calls == 0);
+    CHECK(!strcmp(wifi_mgr_last_join_failure(), "unsupported_security"));
+    CHECK(!wifi_mgr_connect("Home", "", WIFI_KNOWN_AUTH_PSK, 10000) && s_connect_calls == 0);   /* secured, no password */
+    CHECK(!strcmp(wifi_mgr_last_join_failure(), "unsupported_security"));
+    CHECK(!wifi_mgr_connect("Home", "pw", WIFI_KNOWN_AUTH_OPEN, 10000) && s_connect_calls == 0); /* open, with one */
+    CHECK(!strcmp(wifi_mgr_last_join_failure(), "unsupported_security"));
+    CHECK(!wifi_mgr_has_cached_ap("Home", WIFI_KNOWN_AUTH_OWE, -100));
+    /* a join the driver refuses every time: no reason this port can name */
+    s_n_outcomes = s_connect_calls = 0; outcomes(4, 0, 0, 0, 0);
+    CHECK(!wifi_mgr_connect("Nope", "x", WIFI_KNOWN_AUTH_PSK, 20000) && !strcmp(wifi_mgr_last_join_failure(), ""));
+    /* a join that works clears it; an open network joins with no password */
+    s_n_outcomes = s_connect_calls = 0; outcomes(1, 1);
+    CHECK(wifi_mgr_connect("Cafe", "", WIFI_KNOWN_AUTH_OPEN, 10000) && !strcmp(wifi_mgr_last_join_failure(), ""));
+    s_associated = true;
+    wifi_mgr_disconnect();
+    advance(50);
+    /* nothing back in time */
+    s_n_outcomes = s_connect_calls = 0; outcomes(1, 1);
+    CHECK(!wifi_mgr_connect("Slow", "x", WIFI_KNOWN_AUTH_PSK, 400));
+    CHECK(!strcmp(wifi_mgr_last_join_failure(), "no_ip"));   /* associated; GOT_IP would arrive at 800 ms */
+    advance(2000);
 }
 
 int main(int argc, char **argv) {
@@ -481,6 +580,8 @@ int main(int argc, char **argv) {
     t_post_association_backoff();
     t_scan_connect_arbitration();
     t_worker_races();
+    t_cached_ap();
+    t_sync3_kinds_and_reasons();
     CHECK(s_connect_in_event_ctx == 0);
     CHECK(s_crit == 0);
     printf("P3 HOST TEST: %d checks, %d failed -> %s\n", g_n, g_fail, g_fail ? "FAIL" : "ALL PASS");

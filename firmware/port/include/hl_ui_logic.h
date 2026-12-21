@@ -30,6 +30,10 @@ typedef struct {
     int64_t press_start;  /* us */
     int click_count;
     int64_t last_release; /* us */
+    /* SYNC 14aa2e13 (#453), as upstream button.c: */
+    int64_t up_at;            /* the last poll that saw the button up */
+    int64_t press_after;      /* ... before the current press */
+    int64_t pressed_after_us; /* the reported short press began after this (button_pressed_after_us()) */
 } hl_button_t;
 
 /* One poll. Upstream polls every 50 ms; HomeLink's UI task polls every 20 ms (timings are time-based). */
@@ -38,27 +42,3 @@ hl_btn_event_t hl_button_step(hl_button_t *b, bool pressed, int64_t now_us);
 #define HL_BTN_LONG_PRESS_MS      5000 /* upstream LONG_PRESS_MS */
 #define HL_BTN_SHORT_PRESS_MAX_MS 1000 /* upstream SHORT_PRESS_MAX_MS */
 #define HL_BTN_DOUBLE_CLICK_MS    400  /* upstream DOUBLE_CLICK_MS */
-
-/* HomeLink only (not upstream): the long press is committed when the button is RELEASED, and dropped when it is
- * still held HL_BTN_LONG_ABANDON_MS after the press began. SW1 shares GPIO36 with the BOOT strap, and on the CH340X
- * board the serial control lines (DTR on, RTS off) drive that pin high too: a terminal holding it must not erase the
- * setup. hl_button_step() stays the upstream classification; this gate sits behind its HL_BTN_LONG event. */
-#define HL_BTN_LONG_ABANDON_MS 30000
-
-typedef enum {
-    HL_LONG_NONE = 0,
-    HL_LONG_ARMED,  /* 5 s reached: show the reset colour, nothing erased yet */
-    HL_LONG_COMMIT, /* released in time: run the long-press action */
-    HL_LONG_CANCEL, /* still held at HL_BTN_LONG_ABANDON_MS: forget it */
-} hl_long_ev_t;
-
-typedef struct {
-    bool armed;
-    int64_t press_start; /* us */
-} hl_long_gate_t;
-
-/* Call once per poll, after hl_button_step() on the same sample (ev = its return value, b = its state). */
-hl_long_ev_t hl_long_gate_step(hl_long_gate_t *g, const hl_button_t *b, hl_btn_event_t ev, bool pressed, int64_t now_us);
-
-/* Colour shown while armed (the colour the board shows after the reset: upstream "unpaired" purple). */
-hl_rgb_t hl_long_armed_color(void);

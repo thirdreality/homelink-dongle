@@ -7,9 +7,6 @@
  * host: tests_host/ui_p6). Button callbacks run on this task, like upstream's button task; a long-press setup
  * reset therefore freezes the LED on its last frame until the reboot.
  *
- * Long press (0.9.0-rc2, differs from upstream): at 5 s the LED turns purple and nothing is erased; the reset runs
- * when the button is released; still held at 30 s = ignored (hl_long_gate_step, reason in hl_ui_logic.h).
- *
  * Differences from upstream (design: HOMELINK_P6_LED_BUTTON_DESIGN_20261104.md): state changes apply at the
  * next 20 ms tick (upstream finishes a 2 s breathe first); 20 ms sampling (breathe steps up to 20 ms late).
  *
@@ -41,7 +38,12 @@ static volatile bool s_manual;            /* test override: `led r|g|b|all|off|r
 static volatile hl_rgb_t s_manual_rgb;
 static button_cb s_short_cb, s_double_cb, s_long_cb;
 static volatile uint32_t s_n_short, s_n_double, s_n_long, s_n_edges;
-static volatile uint32_t s_n_long_armed, s_n_long_ignored;
+
+/* SYNC 14aa2e13 (#453): upstream button.h button_pressed_after_us(). Same clock as the port's esp_timer_get_time()
+ * (bflb_mtimer_get_time_us, port/hl_esp_port.c), which link_pairing.c compares it against. Written by the UI task
+ * only and read from the short-press callback on that same task. */
+static int64_t s_pressed_after_us;
+int64_t button_pressed_after_us(void) { return s_pressed_after_us; }
 
 static uint32_t now_ms(void) { return (uint32_t)(bflb_mtimer_get_time_us() / 1000); }
 
@@ -49,34 +51,13 @@ static void ui_task(void *arg) {
     (void)arg;
     hl_button_t btn;
     memset(&btn, 0, sizeof(btn));
-    hl_long_gate_t gate;
-    memset(&gate, 0, sizeof(gate));
     hl_rgb_t shown = {0, 0, 0};
     bool first = true, last_level = hl_key_pressed();
     for (;;) {
         bool pressed = hl_key_pressed();
         if (pressed != last_level) { s_n_edges++; last_level = pressed; }
-        int64_t now_us = (int64_t)bflb_mtimer_get_time_us();
-        hl_btn_event_t ev = hl_button_step(&btn, pressed, now_us);
-        switch (hl_long_gate_step(&gate, &btn, ev, pressed, now_us)) {
-            case HL_LONG_ARMED:
-                s_n_long_armed++;
-                printf("[p6] button: held %d s - release to reset setup (ignored if still held at %d s)\r\n",
-                       HL_BTN_LONG_PRESS_MS / 1000, HL_BTN_LONG_ABANDON_MS / 1000);
-                break;
-            case HL_LONG_COMMIT:
-                s_n_long++;
-                printf("[p6] button: long press released after %ld ms\r\n", (long)((now_us - gate.press_start) / 1000));
-                if (s_long_cb) s_long_cb();
-                break;
-            case HL_LONG_CANCEL:
-                s_n_long_ignored++;
-                printf("[p6] button: still held at %d s - long press ignored (serial DTR without RTS also holds this pin)\r\n",
-                       HL_BTN_LONG_ABANDON_MS / 1000);
-                break;
-            default:
-                break;
-        }
+        hl_btn_event_t ev = hl_button_step(&btn, pressed, (int64_t)bflb_mtimer_get_time_us());
+        s_pressed_after_us = btn.pressed_after_us; /* before the short-press callback reads it */
         switch (ev) {
             case HL_BTN_SHORT:
                 s_n_short++;
@@ -88,7 +69,12 @@ static void ui_task(void *arg) {
                 printf("[p6] button: double press\r\n");
                 if (s_double_cb) s_double_cb();
                 break;
-            default: /* HL_BTN_LONG is handled by the gate above */
+            case HL_BTN_LONG:
+                s_n_long++;
+                printf("[p6] button: long press (5 s)\r\n");
+                if (s_long_cb) s_long_cb();
+                break;
+            default:
                 break;
         }
 
@@ -99,7 +85,7 @@ static void ui_task(void *arg) {
         uint32_t since = s_state_since_ms;
         c = manual ? (hl_rgb_t){s_manual_rgb.r, s_manual_rgb.g, s_manual_rgb.b} : (hl_rgb_t){0, 0, 0};
         taskEXIT_CRITICAL();
-        if (!manual) c = gate.armed ? hl_long_armed_color() : hl_led_color_at(st, now_ms() - since);
+        if (!manual) c = hl_led_color_at(st, now_ms() - since);
         if (first || memcmp(&c, &shown, sizeof(c)) != 0) {
             hl_led_pwm(c.r, c.g, c.b);
             shown = c;
@@ -171,8 +157,8 @@ bool button_init(button_cb on_short_press, button_cb on_double_press, button_cb 
     s_double_cb = on_double_press;
     s_long_cb = on_long_press;
     if (!ui_start()) return false;
-    printf("[p6] button ready (GPIO%d: tap=confirm/open setup, 2x=ignored, hold %d..%ds then release=reset setup)\r\n",
-           HL_KEY_PIN, HL_BTN_LONG_PRESS_MS / 1000, HL_BTN_LONG_ABANDON_MS / 1000);
+    printf("[p6] button ready (GPIO%d: tap=confirm/open setup, 2x=ignored, hold %ds=reset setup)\r\n", HL_KEY_PIN,
+           HL_BTN_LONG_PRESS_MS / 1000);
     return true;
 }
 
@@ -229,10 +215,9 @@ static int hl_led_cmd(int argc, char **argv) {
 static int hl_key_cmd(int argc, char **argv) {
     (void)argc;
     (void)argv;
-    printf("key=%s (GPIO%d), edges=%lu short=%lu double=%lu long=%lu long_armed=%lu long_ignored=%lu\r\n",
-           hl_key_pressed() ? "PRESSED" : "released", HL_KEY_PIN, (unsigned long)s_n_edges, (unsigned long)s_n_short,
-           (unsigned long)s_n_double, (unsigned long)s_n_long, (unsigned long)s_n_long_armed,
-           (unsigned long)s_n_long_ignored);
+    printf("key=%s (GPIO%d), edges=%lu short=%lu double=%lu long=%lu\r\n", hl_key_pressed() ? "PRESSED" : "released",
+           HL_KEY_PIN, (unsigned long)s_n_edges, (unsigned long)s_n_short, (unsigned long)s_n_double,
+           (unsigned long)s_n_long);
     return 0;
 }
 

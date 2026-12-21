@@ -36,7 +36,9 @@ const char *link_pairing_decrypt_command(cJSON *root, char **plaintext_json) {
 uint32_t link_pairing_handle_client_finished(void) { return 0; }
 bool link_pairing_confirmation_required(void) { return false; }
 bool link_pairing_arm_confirmation(uint32_t generation) { (void)generation; return false; }
-uint32_t link_pairing_confirm_active_session(void) { return 0; }
+/* SYNC 14aa2e13: signature follows the new link_pairing.h (#453); wifi mode getter added (ble_server provision_v2). */
+uint32_t link_pairing_confirm_active_session(int64_t pressed_after_us) { (void)pressed_after_us; return 0; }
+link_wifi_mode_t link_pairing_wifi_mode(void) { return LINK_WIFI_REQUIRED; }
 bool link_pairing_session_confirmed(void) { return false; }
 uint32_t link_pairing_mark_provisioning_active(void) { return 0; }
 bool link_pairing_provisioning_session_valid(uint32_t generation) { (void)generation; return false; }
@@ -47,14 +49,17 @@ bool link_pairing_commit_provisioning(uint32_t generation, bool (*commit)(void))
     return false;
 }
 
+bool link_pairing_session_committed(uint32_t generation) { (void)generation; return false; } /* SYNC 093f5309 */
 uint32_t link_pairing_session_generation(void) { return 0; }
 bool link_pairing_session_is_current(uint32_t generation) { (void)generation; return false; }
 bool link_pairing_record_session_is_current(uint32_t generation) { (void)generation; return false; }
 bool link_pairing_reset_session(uint32_t generation) { (void)generation; return false; }
 const char *link_pairing_sign_factory_test(void) { return NULL; }
 
-char *link_pairing_encrypt_status(const char *status, uint32_t generation, uint32_t *record_generation) {
-    (void)status; (void)generation;
+/* SYNC 093f5309: + reason (#601) */
+char *link_pairing_encrypt_status(const char *status, const char *reason, uint32_t generation,
+                                  uint32_t *record_generation) {
+    (void)status; (void)reason; (void)generation;
     if (record_generation) *record_generation = 0;
     return NULL;
 }

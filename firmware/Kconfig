@@ -8,6 +8,12 @@ config HL_VMTEST
     help
         Set by `make ... HL_VMTEST=1` (see defconfig). Never enable in a release image.
 
+config HL_NO_SDK_TOKEN
+    bool "HomeLink: build without a Muse SDK token (the owner stores their own over serial, shell hl_token)"
+    default n
+    help
+        Set by `make ... HL_NO_TOKEN=1` (see defconfig). homelink_secrets.h is then not read.
+
 config HL_PSMALLOC
     bool "HomeLink B1: plain mallocs of 1 KB or more prefer the PSRAM heap (port/hl_psram_mem.c)"
     default n

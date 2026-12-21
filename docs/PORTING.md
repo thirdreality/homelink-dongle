@@ -77,7 +77,7 @@ Consequences:
 
 ## Flash
 
-- Image size: see `expected/image.env`. The reference build is about 1.16 MB.
+- Image size: see `expected/image.env`. The reference build is about 1.23 MB.
 - The second firmware slot in the partition table is 1.41 MB. Staying below it keeps a later dual-slot update
   possible, which is why the upper bound in `expected/image.env` is 1.4 MB.
 - Settings live in the 32 KB PSM partition (LittleFS key-value store, `firmware/port/hl_nvs_lfs.c`).
@@ -86,7 +86,8 @@ Consequences:
 ## Updating to a newer Muse SDK
 
 1. `firmware/muse/UPSTREAM_COMMIT` names the commit the carried files came from.
-2. Replace the carried files with the new upstream versions, re-apply `firmware/muse/patches/`, set
+2. Replace the carried files with the new upstream versions, re-apply the current patches in
+   `firmware/muse/patches/` (0003 to 0005; 0001 and 0002 are superseded and kept for reference), set
    `MUSE_SDK_COMMIT` in `manifest.lock` and `UPSTREAM_COMMIT` to the new commit.
 3. `./bootstrap.sh && ./build.sh && ./verify.sh`. The host tests compare the carried files with upstream and
    compile upstream's own tests against them, so a mismatch shows up here.

@@ -48,6 +48,20 @@ hl_rgb_t hl_led_color_at(led_state_t state, uint32_t ms) {
         case LED_STATE_WS_DISCONNECTED:         return blink(COLOR_YELLOW, 500, 500, ms);
         case LED_STATE_UNPAIRED:                return COLOR_PURPLE;
         case LED_STATE_ERROR:                   return blink(COLOR_RED, 200, 200, ms);
+        /* SYNC 093f5309: device-key session failures (upstream led_status.c led_task). Only reachable with
+         * CONFIG_HOMEHUB_DEVICE_KEY_AUTH, which is off in this build; mapped anyway so the table stays complete. */
+        case LED_STATE_DEVICE_RELINK_NEEDED:    return blink(COLOR_PURPLE, 500, 500, ms);
+        case LED_STATE_DEVICE_WAITING_UNLOCK:   return breathe(COLOR_YELLOW, 3000, ms);
+        case LED_STATE_DEVICE_REJECTED:         return blink(COLOR_RED, 1000, 1000, ms);
+        case LED_STATE_DEVICE_AUTH_UNAVAILABLE: return blink(COLOR_YELLOW, 150, 850, ms);
+        case LED_STATE_VM_PROOF_MISMATCH: {     /* two red flashes, then a pause: 150 on/150 off, 150 on/850 off */
+            uint32_t t = ms % 1300u;
+            return (t < 150u || (t >= 300u && t < 450u)) ? COLOR_RED : COLOR_OFF;
+        }
+        case LED_STATE_ATTESTATION_FAILED: {    /* three red flashes, then a pause */
+            uint32_t t = ms % 1600u;
+            return (t < 150u || (t >= 300u && t < 450u) || (t >= 600u && t < 750u)) ? COLOR_RED : COLOR_OFF;
+        }
     }
     return COLOR_OFF; /* upstream switch has no default: an unknown state keeps the last colour; we go dark */
 }
@@ -58,6 +72,7 @@ hl_btn_event_t hl_button_step(hl_button_t *b, bool pressed, int64_t now_us) {
 
     if (pressed && !b->was_pressed) {
         b->press_start = now_us;
+        b->press_after = b->up_at;
         b->fired = false;
     } else if (pressed && !b->fired) {
         int64_t held_ms = (now_us - b->press_start) / 1000;
@@ -69,7 +84,7 @@ hl_btn_event_t hl_button_step(hl_button_t *b, bool pressed, int64_t now_us) {
     } else if (!pressed && b->was_pressed && !b->fired) {
         int64_t held_ms = (now_us - b->press_start) / 1000;
         if (held_ms >= 50 && held_ms <= HL_BTN_SHORT_PRESS_MAX_MS) {
-            b->click_count++;
+            if (b->click_count++ == 0) b->pressed_after_us = b->press_after;
             b->last_release = now_us;
         }
     }
@@ -82,27 +97,7 @@ hl_btn_event_t hl_button_step(hl_button_t *b, bool pressed, int64_t now_us) {
         }
     }
 
+    if (!pressed) b->up_at = now_us;
     b->was_pressed = pressed;
     return ev;
 }
-
-/* HomeLink only: see hl_ui_logic.h. */
-hl_long_ev_t hl_long_gate_step(hl_long_gate_t *g, const hl_button_t *b, hl_btn_event_t ev, bool pressed, int64_t now_us) {
-    if (ev == HL_BTN_LONG) {
-        g->armed = true;
-        g->press_start = b->press_start;
-        return HL_LONG_ARMED;
-    }
-    if (!g->armed) return HL_LONG_NONE;
-    if (!pressed) {
-        g->armed = false;
-        return HL_LONG_COMMIT;
-    }
-    if ((now_us - g->press_start) / 1000 >= HL_BTN_LONG_ABANDON_MS) {
-        g->armed = false;
-        return HL_LONG_CANCEL;
-    }
-    return HL_LONG_NONE;
-}
-
-hl_rgb_t hl_long_armed_color(void) { return COLOR_PURPLE; }

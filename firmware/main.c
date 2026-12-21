@@ -224,7 +224,7 @@ int macsw_connect_cmd(int argc, char **argv)
             break;
     }
 
-    printf("connect wifi: %s/%s\n", ssid, passwd);
+    printf("connect wifi: %s (password %s)\n", ssid, passwd && passwd[0] ? "set" : "none");
     struct wl80211_connect_params param;
     memset(&param, 0, sizeof(param));
 
@@ -265,7 +265,7 @@ int macsw_start_ap_cmd(int argc, char **argv)
     ap_setting.channel_width = WL80211_CHAN_WIDTH_20;
     ap_setting.max_power = 0x14;
 
-    printf("start ap: %s, password: %s\n", ssid, (passwd == NULL ? "null" : passwd));
+    printf("start ap: %s, password: %s\n", ssid, (passwd == NULL ? "null" : "set"));
 
     if (wl80211_ap_start(&ap_setting)) {
         printf("ap failed to start!\n");

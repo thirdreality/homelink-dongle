@@ -31,3 +31,10 @@ static inline int ip_napt_enable_netif(struct netif *n, int enable) {
 /* 3. PSRAM build (B1): tunnel_netif.c gets upstream's PSRAM profile (128-slot TX queue, slots in PSRAM) from
  *    CONFIG_SPIRAM in sdkconfig.h plus the heap_caps shim in hl_esp_port.c; nothing is needed here. First B1 round
  *    without it: the tunnel took 28.6 KB of OCRAM and dropped on `tx pool empty` exactly as on A2. */
+
+/* 4. SYNC 14aa2e13 (muse/tunnel_relay.c, also built with this header): lwIP 2.2 spells ip4_addr_cmp as ip4_addr_eq;
+ *    the Bouffalo SDK lwIP only has the old name. */
+#include "lwip/ip4_addr.h"
+#ifndef ip4_addr_eq
+#define ip4_addr_eq(a, b) ip4_addr_cmp((a), (b))
+#endif
