@@ -21,6 +21,20 @@ known-good environment; using it is optional. If a tool is missing, install it; 
 
 `bootstrap.sh` is silent for several minutes while it fetches the SDK. That is normal; do not interrupt it.
 
+## The owner's SDK token (read before building for a board)
+
+Every person who builds this firmware uses their own Muse SDK token. The repository has none.
+
+- The token lives in `firmware/port/include/homelink_secrets.h`, which the owner creates from the `.example` file
+  next to it (README.md, "Before you build"). It is git-ignored.
+- You do not create, fill in, read aloud or move that file. Do not ask the owner to paste the token into the
+  conversation, and do not print, log, commit or upload the file, the image built from it, or its build directory.
+- An image for a real board: run `HL_REQUIRE_TOKEN=1 ./build.sh`. If it stops because the file is missing or still
+  holds the placeholder, stop too: tell the owner to create the file themselves, then build again.
+- Checking the build without a board (levels 1 and 2 below): plain `./build.sh` is enough; it builds without a
+  token and says `token : NONE`.
+- Report the `token` line that `build.sh` prints. It never contains the token.
+
 ## Pass criteria
 
 | Level | Criterion | Needs a board |
