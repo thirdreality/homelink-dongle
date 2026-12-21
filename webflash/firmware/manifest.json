@@ -1,0 +1,12 @@
+[
+ {
+  "file": "homelink616_0.9.0-rc1-sync4_NOTOKEN_B1_whole.bin",
+  "version": [
+   "homelink616-0.9.0-rc1-sync4"
+  ],
+  "channel": "Developer preview",
+  "notes": "No Muse SDK token inside. After flashing, store your own token below.",
+  "bytes": 1298512,
+  "sha256": "098fa6c0cbe5db7e06ffe7991d68d91613093660c68f26649ceaaa6c55cdd25c"
+ }
+]

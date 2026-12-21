@@ -6,6 +6,31 @@ BL616CL (Wi-Fi 6 + BLE, RISC-V), built on the unmodified Bouffalo SDK.
 This repository is small on purpose. It holds only our own sources, a manifest of pinned versions, and three
 scripts. The toolchain and the vendor SDK are downloaded at the pinned versions; they are not copied here.
 
+## Update a dongle from the browser (no build)
+
+`webflash/` is a flashing page that runs in desktop Chrome or Edge (Web Serial). It carries one firmware image,
+`homelink616-0.9.0-rc1-sync4`, which has **no Muse SDK token inside**; after flashing you store your own token on the
+dongle from the same page.
+
+1. Get your own token at [gadgets.muse.ai](https://gadgets.muse.ai/settings/sdk-tokens) (Account > SDK tokens); read
+   the [Gadget SDK Terms](https://gadgets.muse.ai/sdk-terms) first. The token is personal to you.
+2. Open the page: <https://thirdreality.github.io/homelink-dongle/webflash/>, or serve it yourself
+   (`cd webflash && python3 -m http.server 8765`, then open `http://localhost:8765`). Opening `index.html` as a file
+   does not work: Web Serial needs HTTPS or localhost.
+3. Plug the dongle in, click **Connect**, pick the serial port (CH340), click **Flash**.
+4. Paste your token under **Your Muse SDK token** and click **Store on the dongle**. The dongle restarts.
+5. Add the dongle in the Muse app.
+
+The token goes to the dongle over USB only; the page does not keep it, upload it or log it. Later firmware updates keep
+the stored token and the pairing. A dongle that was set up before with another token: hold the side key for 5 seconds
+after storing yours, then add it in the Muse app again. On the serial shell (2000000 baud) the same is
+`hl_token status | set mgst_... | clear`.
+
+Two things to know about this image:
+- It is built from a newer source baseline (sync4) than the sources in `firmware/` (0.9.0-rc2), which do not have the
+  `hl_token` command yet. The sources here will be moved to that baseline.
+- The token step was tested on the host and against a simulated dongle, not yet on a board.
+
 ## Before you build: your own Muse SDK token
 
 This repository contains no Muse SDK token, and ThirdReality does not supply one. A dongle can be set up with Muse

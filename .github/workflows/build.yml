@@ -23,6 +23,13 @@ jobs:
         run: |
           rc=0; python3 tools/hl_token_check.py image firmware/build/build_out/homelink616_bl616cl.bin || rc=$?
           test "$rc" -eq 3
+      - name: The flashing page offers only images without a token, and its token checks pass
+        run: |
+          for f in webflash/firmware/*.bin; do
+            rc=0; python3 tools/hl_token_check.py image "$f" || rc=$?
+            test "$rc" -eq 3
+          done
+          node webflash/token.test.js
       - uses: actions/upload-artifact@v4
         with:
           name: homelink616-firmware

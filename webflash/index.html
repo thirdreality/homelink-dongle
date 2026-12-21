@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeLink Flasher for Web</title>
+<style>
+  :root { --blue:#2f7df6; --ink:#1f2733; --muted:#6b7684; --line:#dfe5ee; --bg:#eef3fa; --ok:#19b36b; --warn:#d9822b; --err:#d64545; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Segoe UI", Arial, Helvetica, sans-serif; color:var(--ink); background:#fff; }
+  .hero { background: linear-gradient(180deg,#5d7088 0%,#a9bfd8 55%,var(--bg) 100%); padding:56px 24px 150px; }
+  .hero-inner, .wrap { max-width: 980px; margin: 0 auto; }
+  h1 { margin:0 0 14px; font-size:34px; }
+  .notice { color:#1d4fa8; font-size:17px; max-width:560px; line-height:1.35; }
+  .notice a { color:#3b1a8f; }
+  .card { background:#fff; border-radius:28px; box-shadow:0 12px 40px rgba(31,39,51,.14); margin:-110px auto 0; max-width:980px; padding:26px 34px 30px; position:relative; }
+  .tools { display:flex; justify-content:flex-end; gap:22px; }
+  .tool { background:none; border:0; cursor:pointer; font:inherit; color:var(--ink); display:flex; flex-direction:column; align-items:center; gap:4px; font-size:13px; }
+  .tool span.ic { width:34px; height:34px; border-radius:50%; background:#edf0ff; display:grid; place-items:center; font-size:17px; }
+  #headline { text-align:center; color:var(--blue); font-size:21px; font-weight:600; min-height:30px; margin:6px 0 10px; }
+  #headline.err { color:var(--err); } #headline.ok { color:var(--blue); }
+  .bar { height:12px; background:#e9edf3; border-radius:8px; max-width:420px; margin:0 auto 6px; overflow:hidden; visibility:hidden; }
+  .bar.on { visibility:visible; } .bar > i { display:block; height:100%; width:0; background:var(--blue); border-radius:8px; transition:width .25s; }
+  #sub { text-align:center; color:var(--muted); font-size:13px; min-height:18px; margin-bottom:22px; }
+  .done-mark { display:none; width:54px; height:54px; border-radius:50%; background:var(--ok); color:#fff; font-size:30px; place-items:center; margin:4px auto 18px; }
+  .done-mark.on { display:grid; }
+  .steps { display:grid; grid-template-columns: 1fr 90px 1fr 90px 1fr; align-items:start; max-width:760px; margin:0 auto; }
+  .step .box { width:112px; height:112px; border-radius:26px; border:1.5px solid #46b5c4; background:#e8f6fb; display:grid; place-items:center; font-size:44px; }
+  .step.off .box { border-color:transparent; background:#f1f2f4; filter:grayscale(1); opacity:.55; }
+  .conn { height:112px; display:grid; align-items:center; } .conn i { display:block; height:1px; background:var(--line); }
+  .info { margin-top:14px; font-size:15px; line-height:1.3; min-height:120px; }
+  .info small { display:block; color:var(--muted); font-size:13px; margin-top:8px; }
+  .info .v { font-size:17px; } .tag { display:inline-block; border:1px solid #9aa4b1; color:#6b7684; border-radius:6px; font-size:12px; padding:1px 8px; margin-top:6px; }
+  .link { background:none; border:0; padding:0; margin-top:10px; color:#2b5fc4; cursor:pointer; font:inherit; font-size:16px; }
+  .link:disabled { color:#a9b3c0; cursor:default; }
+  .btn { background:var(--blue); color:#fff; border:0; border-radius:6px; padding:9px 26px; font:inherit; font-weight:600; cursor:pointer; margin-top:14px; }
+  .btn:disabled { background:#9aa1ab; cursor:default; } .btn.ghost { background:#fff; color:var(--blue); border:1px solid var(--blue); }
+  .notes { border:1px solid #f0b36b; background:#fff4e6; color:#c96a12; border-radius:12px; padding:10px 18px; margin:26px 0 0; font-size:14.5px; }
+  .notes ul { margin:0; padding-left:20px; } .notes li { margin:3px 0; }
+  #tokenbox { display:none; border:1px solid var(--line); border-radius:12px; padding:14px 18px; margin-top:22px; background:#f8fafd; font-size:15px; line-height:1.45; }
+  #tokenbox.on { display:block; } #tokenbox h3 { margin:0 0 6px; font-size:17px; } #token-state { margin:0 0 8px; }
+  #token-in { font:14px Consolas, Menlo, monospace; width:min(460px, 100%); padding:8px 10px; border:1px solid #b9c3d0; border-radius:6px; }
+  #token-msg { color:var(--err); font-size:13.5px; min-height:18px; margin-top:6px; } #tokenbox small { color:var(--muted); display:block; margin-top:8px; }
+  #manual { display:none; border:1px solid var(--line); border-radius:12px; padding:14px 18px; margin-top:18px; background:#f8fafd; font-size:15px; }
+  #manual.on { display:block; } #manual ol { margin:8px 0 0; padding-left:22px; } #manual li { margin:4px 0; }
+  #logpanel { display:none; margin-top:18px; } #logpanel.on { display:block; }
+  #log { background:#10151c; color:#cfd8e3; font:12.5px/1.45 Consolas, Menlo, monospace; border-radius:10px; padding:12px; height:220px; overflow:auto; white-space:pre-wrap; }
+  #log .warn { color:#f0b36b; } #log .error { color:#ff8b8b; } #log .success { color:#7fe0a7; }
+  section { padding:44px 24px; } section.alt { background:var(--bg); } h2 { text-align:center; font-size:22px; margin:0 0 22px; }
+  .about { display:grid; grid-template-columns: 1fr 1.6fr; gap:34px; font-size:14.5px; line-height:1.5; } .about ul { margin:0; padding-left:20px; }
+  details { border-bottom:1px solid #cfd8e6; padding:12px 2px; max-width:760px; margin:0 auto; } summary { cursor:pointer; font-weight:600; } details p, details ol { color:#3d4856; font-size:14.5px; line-height:1.5; }
+  dialog { border:0; border-radius:14px; padding:26px 30px; width:min(680px, 92vw); box-shadow:0 20px 60px rgba(0,0,0,.3); } dialog::backdrop { background:rgba(20,26,34,.5); }
+  dialog h3 { text-align:center; margin:0 0 16px; font-size:21px; font-weight:500; }
+  .fwrow { display:grid; grid-template-columns: 1.2fr auto; gap:10px; align-items:center; padding:10px 14px; border-radius:6px; cursor:pointer; } .fwrow:hover { background:#f3f6fb; } .fwrow.sel { background:#dbe7ff; }
+  .fwrow small { display:block; color:var(--muted); font-size:12.5px; margin-top:2px; } .dlg-actions { text-align:center; margin-top:14px; } .x { position:absolute; right:18px; top:12px; background:none; border:0; font-size:24px; cursor:pointer; }
+  footer { text-align:center; color:var(--muted); font-size:12.5px; padding:22px; }
+  @media (max-width:760px) { .steps { grid-template-columns:1fr; gap:10px; } .conn { display:none; } .about { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<div class="hero"><div class="hero-inner">
+  <h1>HomeLink Flasher for Web</h1>
+  <div class="notice">&#9432; If the dongle is not listed after you click Connect, install the <a href="https://www.wch-ic.com/downloads/CH341SER_EXE.html" target="_blank" rel="noopener">WCH CH340 USB serial driver</a>. Use desktop Chrome or Edge.</div>
+</div></div>
+
+<div class="card">
+  <div class="tools">
+    <button class="tool" id="tool-fw" type="button"><span class="ic">&#9881;</span>Firmware</button>
+    <button class="tool" id="tool-log" type="button"><span class="ic">&#128221;</span>Log</button>
+  </div>
+  <div id="headline">Plug in the HomeLink dongle, then click Connect</div>
+  <div class="bar" id="bar"><i id="bar-fill"></i></div>
+  <div id="sub"></div>
+  <div class="done-mark" id="done-mark">&#10003;</div>
+
+  <div class="steps">
+    <div class="step" id="step-1">
+      <div class="box">&#128268;</div>
+      <div class="info" id="info-1"><button class="btn" id="connect" type="button">Connect</button></div>
+    </div>
+    <div class="conn"><i></i></div>
+    <div class="step off" id="step-2">
+      <div class="box">&#128196;</div>
+      <div class="info" id="info-2"></div>
+    </div>
+    <div class="conn"><i></i></div>
+    <div class="step off" id="step-3">
+      <div class="box">&#9889;</div>
+      <div class="info" id="info-3"></div>
+    </div>
+  </div>
+
+  <div id="tokenbox">
+    <h3>Your Muse SDK token</h3>
+    <p id="token-state"></p>
+    <div id="token-form">
+      <input id="token-in" type="password" autocomplete="off" spellcheck="false" placeholder="mgst_...">
+      <button class="btn" id="token-save" type="button" style="margin:0 0 0 8px">Store on the dongle</button>
+      <button class="link" id="token-clear" type="button" style="margin:0 0 0 14px">Remove</button>
+      <div id="token-msg"></div>
+    </div>
+    <small>The firmware on this page has no token inside. Use your own: <a href="https://gadgets.muse.ai/settings/sdk-tokens" target="_blank" rel="noopener">gadgets.muse.ai &gt; Account &gt; SDK tokens</a>, and read the <a href="https://gadgets.muse.ai/sdk-terms" target="_blank" rel="noopener">Gadget SDK Terms</a> first: the token is personal to you. It is sent to the dongle over USB only; this page does not keep it, upload it or write it to the log.</small>
+  </div>
+
+  <div id="manual">
+    <strong>The dongle did not enter download mode by itself.</strong> Put it there by hand:
+    <ol>
+      <li>Unplug the dongle.</li>
+      <li>Hold the <b>BOOT</b> button, plug the dongle in, and <b>keep holding</b> the button.</li>
+      <li>Click <b>Connect</b> and choose the dongle.</li>
+      <li>Click <b>Flash</b>. Release the button when the progress bar starts to move.</li>
+    </ol>
+  </div>
+
+  <div class="notes"><ul>
+    <li>Do not unplug the dongle or close this page while flashing.</li>
+    <li>Wi-Fi setup, Muse pairing and a token stored on the dongle are kept when you update the firmware.</li>
+    <li>If anything goes wrong, open Log, download it and send it to us.</li>
+  </ul></div>
+
+  <div id="logpanel">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><strong>Log</strong><span><button class="link" id="log-download" type="button" style="margin:0 14px 0 0">Download</button><button class="link" id="log-clear" type="button" style="margin:0">Clear</button></span></div>
+    <div id="log"></div>
+  </div>
+</div>
+
+<section><div class="wrap">
+  <h2>About this tool</h2>
+  <div class="about">
+    <div>HomeLink Flasher updates the firmware of a HomeLink dongle from the browser over USB. It reads the version on the dongle, shows the versions available here, and writes and verifies the one you choose. Nothing has to be installed except the USB serial driver.</div>
+    <ul>
+      <li>Works in desktop Chrome and Edge (Web Serial).</li>
+      <li>Reads the current firmware version from the dongle (firmware 0.9.0 and later).</li>
+      <li>Verifies the downloaded image (SHA-256) before writing, and the flash contents after writing.</li>
+      <li>Keeps Wi-Fi setup and pairing.</li>
+      <li>Custom firmware: flash a local <code>whole.bin</code> file.</li>
+    </ul>
+  </div>
+</div></section>
+
+<section class="alt"><div class="wrap">
+  <h2>FAQ</h2>
+  <details><summary>Why do I have to choose the device in a browser dialog?</summary><p>Browsers do not let a web page use a serial port until you pick it. The dialog only lists USB serial adapters of the type used by HomeLink, so there is normally one entry.</p></details>
+  <details><summary>The dialog says no compatible devices were found. What should I do?</summary><p>Install the WCH CH340 driver from the link at the top of the page, then unplug and replug the dongle. Try another USB port or cable: some cables carry power only. On Windows the dongle should appear under Ports (COM &amp; LPT) in Device Manager.</p></details>
+  <details><summary>The current version shows as unknown.</summary><p>Firmware older than 0.9.0 does not report its version. You can still flash it. If the dongle does not answer at all it may be in download mode already; just click Flash.</p></details>
+  <details><summary>Flashing does not start, or it fails.</summary><ol><li>Unplug the dongle. Hold BOOT, plug it in, and keep holding BOOT.</li><li>Click Connect, choose the dongle, click Flash. Release BOOT when the progress bar starts to move.</li><li>If it still fails, download the log and send it to us.</li></ol></details>
+  <details><summary>Why does the dongle need my own Muse SDK token?</summary><p>Muse accepts a gadget only with an SDK token, and a token belongs to one person. The firmware here has none inside, so the dongle uses yours: generate it at gadgets.muse.ai, paste it above and click Store on the dongle. Without a token the dongle starts, but the Muse app cannot finish setting it up.</p></details>
+  <details><summary>I stored another token on a dongle that was already set up.</summary><p>The dongle keeps working with the token it was set up with. To use the new one, hold the side key for 5 seconds to reset the setup, then add the dongle in the Muse app again.</p></details>
+  <details><summary>Can I go back to an older version?</summary><p>Yes. Click Change firmware and choose an older version.</p></details>
+  <details><summary>Will flashing erase my Wi-Fi setup or pairing?</summary><p>No. The update rewrites the bootloader, partition table and firmware only; the area that holds Wi-Fi setup and pairing is left as it is.</p></details>
+  <details><summary>Can I interrupt a flash?</summary><p>Avoid it. If it happens, the dongle will not start, but it can always be recovered: put it in download mode with the BOOT button and flash again.</p></details>
+</div></section>
+
+<footer>HomeLink Flasher · page build <span id="build"></span></footer>
+
+<dialog id="fw-dialog">
+  <button class="x" id="fw-close" type="button" aria-label="Close">&times;</button>
+  <h3>Select Firmware</h3>
+  <div id="fw-list"></div>
+  <div class="fwrow" id="fw-custom"><div>Custom firmware<small id="fw-custom-name">Choose a local whole.bin file</small></div><div><input id="fw-file" type="file" accept=".bin,application/octet-stream" style="max-width:220px"></div></div>
+  <div class="dlg-actions"><button class="btn" id="fw-apply" type="button">Apply</button></div>
+</dialog>
+
+<script src="protocol.js?v=20261221-1829"></script>
+<script src="targets/common.js?v=20261221-1829"></script>
+<script src="targets/bl602.js?v=20261221-1829"></script>
+<script src="targets/bl616.js?v=20261221-1829"></script>
+<script src="targets/bl616cl.js?v=20261221-1829"></script>
+<script src="targets/index.js?v=20261221-1829"></script>
+<script src="loader.js?v=20261221-1829"></script>
+<script src="token.js?v=20261221-1829"></script>
+<script src="app.js?v=20261221-1829"></script>
+</body>
+</html>
