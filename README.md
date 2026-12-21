@@ -70,7 +70,8 @@ placeholder is still there, and with `HL_REQUIRE_TOKEN=1` it also stops when the
 ./verify.sh       # image size and version check + host tests, no board needed
 ```
 
-Needs Linux x86_64 with `bash curl tar git sha256sum make cmake ninja gcc g++ strings patch python3` and the Python package
+Needs Linux x86_64 with `bash curl tar git sha256sum make cmake ninja gcc g++ strings patch pkg-config python3`, the
+OpenSSL development files (`libssl-dev`; one upstream host test builds against them) and the Python package
 `cryptography`. `Dockerfile` gives a known-good environment:
 
 ```
